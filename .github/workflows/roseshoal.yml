@@ -52,19 +52,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class RoseTestPanel {
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-            public static extern IntPtr FindWindow(string cls,string name);
-            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-          }
-          '@
           function Invoke-RoseButton([string]$label) {
             $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label)
             $node = $panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
-            if (!$node) { throw "Missing panel control $label" }
+            if (!$node) {
+              $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+              throw "Missing panel control $label"
+            }
+            Write-Output "Pressing $label"
             $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             Start-Sleep -Milliseconds 400
           }
@@ -76,8 +71,9 @@ jobs:
               for ($i=0; $i -lt 30 -and !$panel; $i++) {
                 Start-Sleep -Milliseconds 400
                 if ($app.HasExited) { throw "Unexpected exit $($app.ExitCode)" }
-                $hwnd = [RoseTestPanel]::FindWindow($null,'RoseShoal   /   桌面栖息地')
-                if ($hwnd -eq [IntPtr]::Zero -or ![RoseTestPanel]::IsWindowVisible($hwnd)) { continue }
+                $app.Refresh()
+                $hwnd = $app.MainWindowHandle
+                if ($hwnd -eq [IntPtr]::Zero -or $app.MainWindowTitle -notlike 'RoseShoal*') { continue }
                 $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
                 if ($candidate -and $candidate.Current.ProcessId -eq $app.Id) { $panel = $candidate }
               }
@@ -86,12 +82,12 @@ jobs:
               if (!$panel -or !$app.Responding) { throw 'No responsive control panel' }
               Start-Sleep -Milliseconds 900
               if ($attempt -eq 1) {
-                Invoke-RoseButton '暂停'
-                Invoke-RoseButton '继续'
-                Invoke-RoseButton '＋'
-                Invoke-RoseButton '投喂'
+                Invoke-RoseButton (-join [char[]]@(0x6682,0x505c)) # 暂停
+                Invoke-RoseButton (-join [char[]]@(0x7ee7,0x7eed)) # 继续
+                Invoke-RoseButton (-join [char[]]@(0xff0b)) # ＋
+                Invoke-RoseButton (-join [char[]]@(0x6295,0x5582)) # 投喂
               }
-              Invoke-RoseButton '退出'
+              Invoke-RoseButton (-join [char[]]@(0x9000,0x51fa)) # 退出
               if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Unclean exit' }
               if (Test-Path error.txt) { Get-Content error.txt; throw 'Application error' }
               $config = Get-Content -Raw -Encoding UTF8 habitat.json | ConvertFrom-Json

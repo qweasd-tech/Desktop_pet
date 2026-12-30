@@ -745,8 +745,9 @@ sealed class Swimmer{
  public int index;
  public double x,y,z,vx,vy,yaw,pitch,phase,seed,growth,rest;
  public bool chase;
+ public Grain meal;
 }
-sealed class Grain{public double x,y,age,sink,seed;public bool gone;}
+sealed class Grain{public double x,y,age,sink,seed;public bool gone,claimed;}
 sealed class School:IDisposable{
  public readonly List<Swimmer> fish=new List<Swimmer>();
  public readonly List<Grain> food=new List<Grain>();
@@ -755,6 +756,8 @@ sealed class School:IDisposable{
  public double t,flow,fed=-10,at,current=1;
  readonly Random rnd;
  int serial;
+ public int eaten;
+ double nextBite;
  public School(bool ocean){
   sea=ocean;rnd=new Random(sea?8137:1921);
   if(sea)types.AddRange(new[]{
@@ -786,16 +789,46 @@ sealed class School:IDisposable{
  }
  public void Feed(double x){
   at=Clamp(x,124,1548);fed=t;
-  for(int i=0;i<11;i++)food.Add(new Grain{x=at+48*Math.Sin(i*2.41),y=(sea?42:244)+rnd.NextDouble()*15,sink=42+rnd.NextDouble()*36,seed=i+.3});
+  for(int i=0;i<11;i++)food.Add(new Grain{x=at+94*Math.Sin(i*2.41),y=(sea?42:244)+rnd.NextDouble()*15,sink=42+rnd.NextDouble()*36,seed=i+.3});
   if(food.Count>55)food.RemoveRange(0,food.Count-55);
  }
  public void Tick(double dt){
   while(dt>0){double step=Math.Min(1.0/60,dt);Advance(step);dt-=step;}
  }
+ // Each fish keeps its own target. Stagger approaches so the shoal can
+ // continue cruising instead of piling onto one piece of food.
+ void AssignMeals(){
+  int busy=0;
+  foreach(var grain in food)grain.claimed=false;
+  foreach(var f in fish){
+   if(f.meal==null)continue;
+   if(!food.Contains(f.meal)){f.meal=null;continue;}
+   f.meal.claimed=true;busy++;
+  }
+  if(food.Count==0||t<nextBite||busy>=(sea?3:5))return;
+  Swimmer swimmer=null;Grain meal=null;double best=Double.MaxValue;
+  foreach(var f in fish){
+   if(f.meal!=null||f.rest>0||f.type.curiosity<=0)continue;
+   foreach(var grain in food){
+    if(grain.claimed||grain.age<.1+(1-f.type.curiosity)*1.38+.32*(1+Math.Sin(f.seed)))continue;
+    double distance=Dist(f.x-grain.x,f.y-grain.y);
+    if(distance>245+1510*f.type.curiosity)continue;
+    double score=distance/(f.type.speed+1);
+    foreach(var other in fish){
+     if(other.meal==null)continue;
+     double gap=Dist(other.meal.x-grain.x,other.meal.y-grain.y);
+     score+=Math.Max(0,1-gap/(.55*(other.type.size+f.type.size)))*2.7;
+    }
+    if(score<best){best=score;meal=grain;swimmer=f;}
+   }
+  }
+  if(swimmer!=null){swimmer.meal=meal;nextBite=t+.22+.07*Math.Sin(swimmer.seed);}
+ }
  void Advance(double dt){
   t+=dt;flow+=dt*current;
   foreach(var p in food){p.age+=dt;p.y+=p.sink*dt;p.x+=dt*(9*Math.Sin(flow+p.seed)+1.7*(p.seed-5));}
   food.RemoveAll(p=>p.gone||p.y>(sea?799:812));
+  AssignMeals();
   foreach(var f in fish){
    Variety v=f.type;
    double s=f.seed,gather=v.school,pace=v.speed;
@@ -809,18 +842,21 @@ sealed class School:IDisposable{
     gy+=f.index%2==1?-106:16;z=.2+.215*(f.index%2)+.147*Math.Sin(.54*t+s);
    }else if(sea&&v.skin=="gramma"){gx=525+211*Math.Sin(.46*t+s);z=.32+.16*Math.Sin(.28*t);}
    if(v.skin=="chromis"){gx=945+263*Math.Sin(.27*t)+122*Math.Cos(s);z=.56+.17*Math.Sin(.29*t+s);}
-   pace*=.94+.175*Math.Sin(1.3*t+s);f.rest-=dt;Grain target=null;double near=2000;
-   if(f.rest<0&&v.curiosity>0)foreach(var p in food){
-    if(p.gone||p.age<.10+(1-v.curiosity)*1.38+.32*(1+Math.Sin(s)))continue;
-    double d=Dist(f.x-p.x,f.y-p.y);
-    if(d<near&&d<245+1510*v.curiosity){target=p;near=d;}
-   }
+   pace*=.94+.175*Math.Sin(1.3*t+s);f.rest-=dt;
+   Grain target=f.meal;
    f.chase=target!=null;
    if(target!=null){
-    gx=target.x;gy=target.y+7;z=.13+.085*Math.Sin(s);pace*=1.85;
+    // Intercept a sinking grain instead of trailing its last position.
     double reach=.42*v.size*f.growth;
-    double mouth=Dist(f.x+reach*Math.Cos(f.yaw)*Math.Cos(f.pitch)-target.x,f.y+reach*Math.Sin(f.pitch)-target.y);
-    if(mouth<16||near<16){target.gone=true;f.rest=.65+.25*Math.Cos(s);}
+    double mx=reach*Math.Cos(f.yaw)*Math.Cos(f.pitch),my=reach*Math.Sin(f.pitch);
+    double mouth=Dist(f.x+mx-target.x,f.y+my-target.y);
+    double lead=Clamp(mouth/(pace*1.85+1),.15,.66);
+    gx=target.x-mx*.67;
+    gy=target.y+target.sink*lead-my*.8;
+    z=.18+.145*Math.Sin(s);pace*=1.85;
+    if(mouth<18||Dist(f.x-target.x,f.y-target.y)<17){
+     target.gone=true;f.meal=null;f.rest=1.35+.46*Math.Cos(s);eaten++;
+    }
    }
    double ax=Clamp(gx,109,1563)-f.x,ay=(Clamp(gy,sea?73:268,757)-f.y)*.83;
    foreach(var other in fish){
@@ -828,7 +864,7 @@ sealed class School:IDisposable{
     double dx=f.x-other.x,dy=1.43*(f.y-other.y),dz=(f.z-other.z)*209;
     double dd=dx*dx+dy*dy+dz*dz;
     if(dd>67000)continue;
-    double gap=(v.size+other.type.size)*(f.chase? .37:.57);
+    double gap=(v.size+other.type.size)*(f.chase? .52:.57);
     if(dd<gap*gap){double d=Math.Sqrt(dd),rep=1.7*(gap-d)/(.32+d);ax+=dx*rep;ay+=dy*rep;}
     if(!f.chase&&v==other.type){ax+=.116*gather*(other.vx-f.vx);ay+=.091*gather*(other.vy-f.vy);}
    }
@@ -1357,15 +1393,19 @@ sealed class Floating:Form{
    }
   }
   foreach(var s in schools){
+   int initialMeals=s.eaten,maxHunters=0;
    for(int k=0;k<400;k++){
     if(k%100==0)s.Feed(k%200==0?252:1360);
     double[] px=s.fish.Select(f=>f.x).ToArray(),py=s.fish.Select(f=>f.y).ToArray();
     s.Tick(1.0/60);
+    maxHunters=Math.Max(maxHunters,s.fish.Count(fish=>fish.chase));
     for(int j=0;j<s.fish.Count;j++){
      var f=s.fish[j];
      if(Double.IsNaN(f.x+f.y+f.yaw+f.pitch)||Math.Abs(f.x-px[j])>9||Math.Abs(f.y-py[j])>9)throw new InvalidDataException("非连续位移");
     }
    }
+   if(s.eaten==initialMeals||maxHunters>(s.sea?3:5))throw new InvalidDataException("Feeding check failed");
+   File.AppendAllText(Disk.PathFor("check.txt"),(s.sea?"Reef":"Planted")+" feeding OK. Eaten "+(s.eaten-initialMeals)+", max simultaneous chasers "+maxHunters+"\r\n");
   }
   File.AppendAllText(Disk.PathFor("check.txt"),"Both tanks, four animals and movement OK\r\n");
  }

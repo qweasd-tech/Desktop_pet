@@ -29,7 +29,7 @@ jobs:
           $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
           $assets = @(Get-ChildItem 'Source/Assets/*.png' | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" })
           if ($assets.Count -ne 6) { throw "Expected six images" }
-          & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Core.dll /r:System.Web.Extensions.dll @assets /out:result/RoseShoal.exe Source/RoseShoal.cs
+          & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Core.dll /r:System.Web.Extensions.dll @assets /out:result\RoseShoal.exe Source\RoseShoal.cs
           if ($LASTEXITCODE -ne 0) { throw 'C# build failed' }
           (Get-FileHash result/RoseShoal.exe -Algorithm SHA256).Hash | Tee-Object result/SHA256.txt
 

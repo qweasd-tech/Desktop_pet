@@ -52,6 +52,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class RoseTestUI {
+            [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr wp,IntPtr lp);
+            [DllImport("user32.dll")] static extern bool IsChild(IntPtr panel, IntPtr button);
+            public static bool Click(IntPtr panel, IntPtr button) {
+              const uint BM_CLICK=0x00F5;
+              return IsChild(panel,button) && PostMessage(button,BM_CLICK,IntPtr.Zero,IntPtr.Zero);
+            }
+          }
+          '@
           function Invoke-RoseButton([string]$label) {
             $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label)
             $node = $panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
@@ -60,7 +72,8 @@ jobs:
               throw "Missing panel control $label"
             }
             Write-Output "Pressing $label"
-            $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $button = [IntPtr]$node.Current.NativeWindowHandle
+            if ($node.Current.ProcessId -ne $app.Id -or ![RoseTestUI]::Click($hwnd, $button)) { throw "Button unavailable, handle $button" }
             Start-Sleep -Milliseconds 400
           }
           foreach ($attempt in 1,2) {

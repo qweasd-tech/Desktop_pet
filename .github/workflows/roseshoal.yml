@@ -52,6 +52,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class RoseTestPanel {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+            public static extern IntPtr FindWindow(string cls,string name);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+          }
+          '@
           function Invoke-RoseButton([string]$label) {
             $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label)
             $node = $panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
@@ -60,18 +69,22 @@ jobs:
             Start-Sleep -Milliseconds 400
           }
           foreach ($attempt in 1,2) {
-            $app = Start-Process -FilePath "$PWD\RoseShoal.exe" -WindowStyle Hidden -PassThru
+            $app = Start-Process -FilePath "$PWD\RoseShoal.exe" -WindowStyle Normal -PassThru
             try {
               if (!$app.WaitForInputIdle(20000)) { throw 'No application message loop' }
-              $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
               $panel = $null
-              for ($i=0; $i -lt 24 -and !$panel; $i++) {
+              for ($i=0; $i -lt 30 -and !$panel; $i++) {
                 Start-Sleep -Milliseconds 400
                 if ($app.HasExited) { throw "Unexpected exit $($app.ExitCode)" }
-                $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $match)
-                $panel = $windows | Where-Object { $_.Current.Name -like 'RoseShoal*' } | Select-Object -First 1
+                $hwnd = [RoseTestPanel]::FindWindow($null,'RoseShoal   /   桌面栖息地')
+                if ($hwnd -eq [IntPtr]::Zero -or ![RoseTestPanel]::IsWindowVisible($hwnd)) { continue }
+                $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+                if ($candidate -and $candidate.Current.ProcessId -eq $app.Id) { $panel = $candidate }
               }
+              $app.Refresh()
+              Write-Output "Main window $($app.MainWindowTitle) UI $hwnd Process ready $($app.Responding)"
               if (!$panel -or !$app.Responding) { throw 'No responsive control panel' }
+              Start-Sleep -Milliseconds 900
               if ($attempt -eq 1) {
                 Invoke-RoseButton '暂停'
                 Invoke-RoseButton '继续'
@@ -86,6 +99,7 @@ jobs:
               if ($config.slots[0].w -le $config.slots[1].w) { throw 'Resize did not persist' }
               "Normal launch $attempt and clean exit OK. Six slots, widths $($config.slots[0].w) and $($config.slots[1].w)." | Tee-Object -FilePath startup.txt -Append
             } finally {
+              if (Test-Path error.txt) { Get-Content -Encoding UTF8 -LiteralPath error.txt }
               if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
             }
           }

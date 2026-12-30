@@ -18,7 +18,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
@@ -44,6 +44,51 @@ jobs:
             if ((Get-Item -LiteralPath $item).Length -lt 1000) { throw "Missing or empty $item" }
           }
           if ((Get-FileHash RoseShoal-Running.png).Hash -eq (Get-FileHash RoseShoal-Running2.png).Hash) { throw 'Unchanging frames' }
+
+      - name: Launch normally, use controls and verify saved layout on restart
+        working-directory: result
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          function Invoke-RoseButton([string]$label) {
+            $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label)
+            $node = $panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
+            if (!$node) { throw "Missing panel control $label" }
+            $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 400
+          }
+          foreach ($attempt in 1,2) {
+            $app = Start-Process -FilePath "$PWD\RoseShoal.exe" -WindowStyle Hidden -PassThru
+            try {
+              if (!$app.WaitForInputIdle(20000)) { throw 'No application message loop' }
+              $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
+              $panel = $null
+              for ($i=0; $i -lt 24 -and !$panel; $i++) {
+                Start-Sleep -Milliseconds 400
+                if ($app.HasExited) { throw "Unexpected exit $($app.ExitCode)" }
+                $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $match)
+                $panel = $windows | Where-Object { $_.Current.Name -like 'RoseShoal*' } | Select-Object -First 1
+              }
+              if (!$panel -or !$app.Responding) { throw 'No responsive control panel' }
+              if ($attempt -eq 1) {
+                Invoke-RoseButton '暂停'
+                Invoke-RoseButton '继续'
+                Invoke-RoseButton '＋'
+                Invoke-RoseButton '投喂'
+              }
+              Invoke-RoseButton '退出'
+              if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Unclean exit' }
+              if (Test-Path error.txt) { Get-Content error.txt; throw 'Application error' }
+              $config = Get-Content -Raw -Encoding UTF8 habitat.json | ConvertFrom-Json
+              if ($config.slots.Count -ne 6 -or $config.freshwater.Count -ne 4 -or $config.marine.Count -ne 5) { throw 'Missing layout or fish' }
+              if ($config.slots[0].w -le $config.slots[1].w) { throw 'Resize did not persist' }
+              "Normal launch $attempt and clean exit OK. Six slots, widths $($config.slots[0].w) and $($config.slots[1].w)." | Tee-Object -FilePath startup.txt -Append
+            } finally {
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            }
+          }
 
       - name: Save test log and application frames
         if: always()

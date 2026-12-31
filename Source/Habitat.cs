@@ -321,6 +321,10 @@ sealed class Habitat:IDisposable {
     double turn=f.spread*(.64+.47*s)+f.curl*S(s*3.65)+(.13+.85*s)*flow;
     double pitch=f.heading+.16*C(phase+1.64*time-1.9*s);
     double angle=Limit(turn+xLean*S(5*s+phase),-1.35,1.35);
+    // Deflect the free end tangentially along the glass. Leave a
+    // margin for the full blade width; never stretch the tank photograph.
+    if(!f.polyp&&angle>0)angle*=Soft((1636-x)/84);
+    if(!f.polyp&&angle<0)angle*=Soft((x-36)/84);
     double radius,light;
     if(f.polyp){
      double t=(s-.90)/.164;

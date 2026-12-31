@@ -60,15 +60,22 @@ sealed class Quadruped : IDisposable {
   }
   // Extend opaque fur into the UV margin, never sample a neighbouring limb's
   // transparent fringe as black paint.
-  for(int n=0;n<t.Length;n++)if(((uint)t[n]>>24)<105)t[n]=0;else t[n]|=unchecked((int)0xff000000);
-  for(int j=0;j<3;j++){
-   for(int y0=0;y0<H;y0++){
-    int left=y0*width,right=left+width-1;
-    for(int i=left+1;i<right;i++)if(t[i]==0&&t[i-1]!=0&&(t[i-1]&255)>0)t[i]=t[i-1];
-    for(int i=right-1;i>=left;i--)if(t[i]==0)t[i]=t[i+1];
-   }
-   for(int n=width;n<t.Length;n++)if(t[n]==0)t[n]=t[n-width];
-   for(int n=t.Length-width-1;n>=0;n--)if(t[n]==0)t[n]=t[n+width];
+  // Grow a narrow border in all directions. Use the nearest opaque
+  // texel instead of smearing the first leg across the inter-leg gaps.
+  int[] edges=new int[t.Length];int head=0,last=0;
+  for(int n=0;n<t.Length;n++){
+   if(((uint)t[n]>>24)<105)t[n]=0;else t[n]|=unchecked((int)0xff000000);
+  }
+  for(int n=0;n<t.Length;n++)if(t[n]!=0){
+   int u=n%width;
+   if((u>0&&t[n-1]==0)||(u<width-1&&t[n+1]==0)||(n>=width&&t[n-width]==0)||(n+width<t.Length&&t[n+width]==0))edges[last++]=n;
+  }
+  while(head<last){
+   int n=edges[head++],u=n%width,c=t[n];
+   if(u>0&&t[n-1]==0){t[n-1]=c;edges[last++]=n-1;}
+   if(u+1<width&&t[n+1]==0){t[n+1]=c;edges[last++]=n+1;}
+   if(n>=width&&t[n-width]==0){t[n-width]=c;edges[last++]=n-width;}
+   if(n+width<t.Length&&t[n+width]==0){t[n+width]=c;edges[last++]=n+width;}
   }
   return t;
  }
@@ -91,8 +98,8 @@ sealed class Quadruped : IDisposable {
    double q=i*2*Pi/N,c=Math.Cos(q),s=Math.Sin(q);
    double px=x+rx*c,py=y+ry*c,pz=z+rz*s;
    double u=px+du,v=py+dv;
-   double fU=(dog?199:264)+pz*(dog?.85:.91);
-   double fV=(dog?136:117)+(py-(dog?134:111))*(dog?.91:1.01);
+   double fU=(dog?199:264)+pz*(dog?.88:.91);
+   double fV=(dog?136:117)+(py-(dog?133:111))*(dog?.88:1.01);
    double light=shade*(.94+.087*Math.Abs(s)-.065*c*(ry==0?.25:1));
    points.Add(new Vertex{x=px,y=py,z=pz,u=u,v=v,fu=fU,fv=fV,a=a,b=b,mix=blend,shade=light,face=face});
    if(at==startRing)continue;
@@ -189,13 +196,23 @@ sealed class Quadruped : IDisposable {
  void Brush(){
   tailX=dog?new double[]{956,1008,1062,1115,1162,1203,1237,1262,1270}:new double[]{934,993,1049,1091,1116,1146,1184,1220,1241};
   tailY=dog?new double[]{236,237,237,219,192,148,102,54,23}:new double[]{191,203,185,147,103,71,64,81,115};
-  double[] radii=dog?new double[]{29,50,66,73,77,72,54,25,2}:new double[]{31,44,54,57,58,57,47,33,1};
+  double[] radii=dog?new double[]{29,50,66,73,77,72,54,27,2}:new double[]{31,43,50,52,52,50,45,34,1};
   Start();
-  for(int j=0;j<=8;j++){
-   int next=Math.Min(8,j+1),prev=Math.Max(0,j-1);
-   double tilt=Math.Atan2(tailY[next]-tailY[prev],tailX[next]-tailX[prev]);
-   Ring(tailX[j],tailY[j],0,-Math.Sin(tilt)*radii[j],Math.Cos(tilt)*radii[j],radii[j]*.87,j==0?Hip:Tail+j-1,Tail+j,.46,1);
+  // Continuous centreline and a convex, fur-covered tip.
+  for(int j=0;j<=32;j++){
+   double f=j*.25;
+   int n=Math.Min(7,j/4);
+   double ax=Curve(tailX,f),ay=Curve(tailY,f);
+   double tilt=Math.Atan2(Curve(tailY,f+.03)-Curve(tailY,f-.03),Curve(tailX,f+.03)-Curve(tailX,f-.03));
+   double r=Curve(radii,f);
+   if(f>7)r=1+(radii[7]-1)*Math.Sqrt(Math.Max(0,1-(f-7)*(f-7)));
+   Ring(ax,ay,0,-Math.Sin(tilt)*r,Math.Cos(tilt)*r,r*.87,Tail+n,Tail+n+1,f-n,1);
   }
+ }
+ static double Curve(double[] q,double f){
+  f=Clamp(f,0,8);int n=Math.Min(7,(int)f);f-=n;
+  double a=q[Math.Max(0,n-1)],b=q[n],c=q[n+1],d=q[Math.Min(8,n+2)];
+  return b+.5*f*((c-a)+f*(2*a-5*b+4*c-d+f*(3*(b-c)+d-a)));
  }
  // Alternating foot plants along the travelled path, with a flexing hock.
  // Solve shoulder-elbow-wrist or hip-stifle-hock in the leg's sagittal plane.
@@ -214,6 +231,10 @@ sealed class Quadruped : IDisposable {
   Bone root=bones[fore?Chest:Hip];
   double toe=step*strength+sign*turn*(fore?26:-29)+(fore?-30:13)*lean;
   double up=lift*strength;
+  // Lift opposite feet in sequence during a pivot, before the first stride.
+  double swivel=turn*sign*(fore?1:-1);
+  up+=Math.Max(0,swivel)*34;
+  toe-=sign*(fore?20:-23)*(1-strength)*(1-turnSin);
   double X=root.X(sx,sy)+.13*toe,Y=root.Y(sx,sy)+7*Math.Cos(u*2*Pi)*strength;
   double ankleX=ax+toe+(!fore?up*.24:0),ankleY=ay-up;
   double dx=ankleX-X,dy=ankleY-Y;
@@ -231,7 +252,7 @@ sealed class Quadruped : IDisposable {
  public void NewWalk(){previousPhase=0;lastFoot=-1;}
  void Pose(double t,double stride,double strength,double lean,double angle,double nibble){
   yaw=angle;turnSin=Math.Sin(yaw);turnCos=Math.Cos(yaw);
-  frontWeight=Ease((turnSin-.60)/.37);
+  frontWeight=Ease((turnSin-.69)/.24);
   double beat=2*Pi*stride;
   if(strength>.18&&stride>previousPhase){
    double contact=Math.Floor(stride*4);
@@ -246,7 +267,7 @@ sealed class Quadruped : IDisposable {
   bones[Chest].Set(520,245,520-lean*6,245+chest,-.21*lean,sway);
   bones[Hip].Set(900,245,900,245+hips,-.04*lean,-sway);
   double hx=Mix(nx,dog?353:365,lean)+strength*6*Math.Sin(beat)+nibble*3;
-  double hy=Mix(ny,dog?357:397,lean)+rise+strength*4*Math.Sin(beat*2+.65)+nibble*6;
+  double hy=Mix(ny,dog?359:399,lean)+rise+strength*4*Math.Sin(beat*2+.65)+nibble*8;
   double pitch=-(dog?.87:1.04)*lean+.025*strength*Math.Cos(2*beat)-.026*nibble;
   // The cervical spine joins its moving scapular socket to the skull base.
   Bone sh=bones[Chest];
@@ -269,7 +290,14 @@ sealed class Quadruped : IDisposable {
    double x=Mix(a.X(v.x,v.y),b.X(v.x,v.y),v.mix)-center;
    double y=Mix(a.Y(v.x,v.y),b.Y(v.x,v.y),v.mix)-ground;
    double z=v.z+Mix(a.z,b.z,v.mix);
-   if(v.face>0)z+=(nx-v.x)*gaze;
+   if(v.face>0){
+    z+=(nx-v.x)*gaze;
+    // The animal looks over the turning shoulder before the rump follows.
+    double d=.155*Math.Sin(2*yaw);
+    double ex=x-(bones[Head].X(nx,ny)-center),ez=z-bones[Head].z;
+    x+=ex*(Math.Cos(d)-1)+ez*Math.Sin(d);
+    z+=ez*(Math.Cos(d)-1)-ex*Math.Sin(d);
+   }
    double depthZ=-x*turnSin+z*turnCos;
    double light=v.shade*(1+.00015*depthZ-.00034*Math.Max(0,-depthZ));
    double k=screenScale*(1+.000088*depthZ);
@@ -311,7 +339,7 @@ sealed class Quadruped : IDisposable {
    }
   }
  }
- public void Paint(Graphics g,double x,double y,double size,double t,double stride,double amount,double angle,double lean,double chew){
+ public void Paint(Graphics g,double x,double y,double size,double t,double stride,double amount,double angle,double lean,double chew,double opacity){
   int width=(int)Clamp(Math.Ceiling(size*2.12*1.20),240,768);
   if(w!=width){
    w=width;h=(int)(width*.56);
@@ -327,7 +355,13 @@ sealed class Quadruped : IDisposable {
   var old=g.Save();
   g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
   float scale=(float)(size*2.12/w);
-  g.DrawImage(image,(float)x-w*scale*.5f,(float)y-h*scale*.931f,w*scale,h*scale);
+  float left=(float)x-w*scale*.5f,top=(float)y-h*scale*.931f;
+  if(opacity>.999)g.DrawImage(image,left,top,w*scale,h*scale);
+  else using(var att=new ImageAttributes()){
+   var m=new ColorMatrix();m.Matrix33=(float)opacity;att.SetColorMatrix(m);
+   var dest=new Rectangle((int)Math.Round(left),(int)Math.Round(top),(int)Math.Round(w*scale),(int)Math.Round(h*scale));
+   g.DrawImage(image,dest,0,0,w,h,GraphicsUnit.Pixel,att);
+  }
   g.Restore(old);
  }
  public void Dispose(){if(image!=null)image.Dispose();}

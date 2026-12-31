@@ -1021,6 +1021,11 @@ sealed class Station:Form {
    AviWriter.Check(stage,total);
    if(draws<200||cue!=cues.Length||flightFrames<50||pets[2].play.Arrivals<2||pets[2].play.Bites!=1||pets[2].play.SeedContacts<4||
     pets[3].play.Arrivals<2||pets[3].play.Sleeps!=1)throw new InvalidDataException("Bird cues incomplete");
+   for(int id=2;id<=3;id++){
+    var fly=pets[id].play;
+    File.AppendAllText(Disk.PathFor("check.txt"),"Finch "+id+" flare frames "+fly.Flared+", folded pass frames "+fly.Gathered+"\r\n");
+    if(fly.Flared<1||(id==2&&fly.Gathered<1))throw new InvalidDataException("Missing flight phases");
+   }
    for(int id=4;id<=5;id++){
     var play=pets[id].play;
     File.AppendAllText(Disk.PathFor("check.txt"),(id==4?"Calico":"Corgi")+" 3D mesh triangles "+play.Triangles+", paw events "+play.PawSteps+", morsels "+play.MealCount+", arrivals "+play.Arrivals+"\r\n");

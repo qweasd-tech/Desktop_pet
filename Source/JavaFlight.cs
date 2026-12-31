@@ -17,6 +17,10 @@ internal sealed class JavaFlight : IDisposable {
     readonly Vertex[] body=new Vertex[(BodyN+1)*(BodyN+1)];
     readonly Vertex[] wing=new Vertex[(Ribs+1)*(Vanes+1)];
     double power, ca,sa, hc,hs, tailC,tailS, bob, flap, bank, pitch;
+    double tuck, reach, fan, extension, brake, compression;
+    // Flight state is evaluated from elapsed seconds, not the desktop's FPS.
+    public int Flared {get;private set;}
+    public int Gathered {get;private set;}
     struct Vertex {
         public double X,Y,U,V,L;
         public Vertex(double x,double y,double u,double v,double light) {
@@ -99,19 +103,27 @@ internal sealed class JavaFlight : IDisposable {
     // tail and ankle hinges retract independently of the shoulders.
     Vertex Joint(double x,double y) {
         double sx=x,sy=y;
-        double leg=Sat((y-272)/62)*Ease((x-89)/25)*power;
-        x-=leg*37;y-=leg*61;
+        double leg=Ease((y-270)/62)*Ease((x-97)/28);
+        // Toe-down push, then tuck behind the breast. During approach the
+        // feet come forward while the primaries are still spread.
+        x+=leg*(63*reach-9*tuck);
+        y-=leg*(40*tuck+8*reach);
+        y+=compression*Ease((325-sy)/139)*17;
+        x+=compression*Ease((320-sy)/200)*10;
         double tail=Ease((123-sx)/59)*Ease((sy-196)/68);
         double tx=x-105,ty=y-237;
         x+=tail*((tailC-1)*tx-tailS*ty);
         y+=tail*(tailS*tx+(tailC-1)*ty);
+        // Spread rectrices about the shaft without moving the tail base.
+        double spread=(ty+.69*tx)*tail*fan;
+        x+=.35*spread-12*fan*tail;y+=.58*spread+5*tail*fan;
         double head=Ease((166-y)/87);
         double nx=x-222,ny=y-93;
         x+=head*((hc-1)*nx-hs*ny);
         y+=head*(hs*nx+(hc-1)*ny);
         double px=x-182,py=y-165;
-        double X=-14+ca*px-sa*py;
-        double Y=165-baseline+bob+(sa*px+ca*py)*(1-.10*power*(1-head));
+        double X=-14+ca*px-sa*py+13*power*head;
+        double Y=165-baseline+bob*(1-head*.65)+(sa*px+ca*py)*(1-.096*power*(1-head));
         double shade=1-.075*power*Ease((sy-105)/80)*Ease((212-sx)/110);
         return new Vertex(X,Y,gray?361-sx:sx,sy,shade);
     }
@@ -129,41 +141,44 @@ internal sealed class JavaFlight : IDisposable {
     void Wing(int side) {
         Vertex attach=Joint(177,140);
         double ax=(attach.X-W*.5)/K,ay=(attach.Y-340)/K;
-        double horiz=0,up=0,depth=0,fold=Sat(-Math.Cos(flap));
+        double horiz=0,up=0,depth=0,fold=Ease((Math.Cos(flap)+.2)*.94)*(1-.63*brake);
         double cp=Math.Cos(pitch),sp=Math.Sin(pitch);
         int k=0;
         for(int j=0;j<=Ribs;j++){
             double s=(double)j/Ribs;
             double wrist=Ease((s-.26)/.47);
-            double angle=.12+1.09*Math.Sin(flap-.12-.62*s-.34*wrist)
-                +side*bank-.16*s+.11*Math.Sin(flap*2+s);
-            double flex=fold*(.08+.35*wrist);
+            // On recovery the wrist leads, the hand-wing folds and the tips
+            // trail the upper arm. The following downstroke opens the fan.
+            double delay=.13+.47*s+.31*wrist;
+            double angle=.14+(.99+.145*brake)*Math.Sin(flap-delay)
+                +side*bank-.10*s+.083*Math.Sin(2*flap-delay)-.49*fold*wrist;
+            double flex=fold*(.11+.64*wrist);
             double sweep=s<.23?-.38:s<.46?.53:s<.67?-.03:-.65;
             sweep-=flex+.10*Math.Cos(flap-.53*s);
-            double span=260.0/Ribs/Math.Sqrt(1+sweep*sweep);
+            double span=274.0/Ribs/Math.Sqrt(1+sweep*sweep);
             if(j!=0){
                 up+=span*Math.Sin(angle);
                 depth+=span*Math.Cos(angle);
                 horiz+=span*sweep;
             }
             double chord=76+61*Math.Sin(2.3*s)-45*Ease((s-.55)/.33);
-            chord*=1-.20*fold*wrist;
+            chord*=(1-.32*fold*wrist)*(1+.27*brake*wrist+.1*(1-fold)*s);
             double tip=Ease((s-.73)/.27);
             chord*=1-.89*tip;
             double light=(side<0?.82:.975)+.065*Math.Sin(angle+.35)-.05*s;
             double twist=Math.Cos(flap-.8*s)*.21+.12*Math.Sin(3.8*s);
-            double rim=.17+.18*bank;
+            double rim=.22+.19*bank+.045*brake;
             for(int i=0;i<=Vanes;i++,k++){
                 double v=(double)i/Vanes;
                 // Each pair of ribs terminates in one overlapping primary.
                 double quill=(i&1)==0?0:1;
-                double notch=quill*tip*(3.2+3.7*v);
+                double notch=quill*tip*(4.2+6.8*v)*(1+.55*brake);
                 double x=horiz+25-v*chord-.17*depth*side-20*tip+notch*.65;
                 double y=-up+(depth+24)*side*rim+(v-.4)*chord*twist+notch*Math.Sin(angle);
-                double fx=-s*103+9-v*55*(1-s);
-                double fy=s*86+(v-.5)*31*(1-s);
-                double X=ax+Mix(fx,cp*x+sp*y,power);
-                double Y=ay+Mix(fy,cp*y-sp*x,power);
+                double fx=-s*129+9-v*58*(1-s);
+                double fy=s*53+(v-.5)*30*(1-s);
+                double X=ax+Mix(fx,cp*x+sp*y,extension);
+                double Y=ay+Mix(fy,cp*y-sp*x,extension);
                 // Sample each bird's real flight feathers from its open wing.
                 double bulge=Math.Sin(Math.PI*s);
                 double U=Mix(229+69*s+13*bulge,176+117*s-6*bulge,v);
@@ -175,23 +190,40 @@ internal sealed class JavaFlight : IDisposable {
             }
         }
     }
-    public void Paint(Graphics g,float cx,float foot,float size,bool right,double time,double strength,double pitch) {
+    public void Paint(Graphics g,float cx,float foot,float size,bool right,double time,double elapsed,double duration,double slope){
         if(size<1)return;
-        power=Ease(strength);
-        this.pitch=Math.Max(-.49,Math.Min(.49,pitch))*power;
-        flap=time*35.65+.48*Math.Sin(time*5.1)+(gray?1.64:0);
-        bank=.073*Math.Sin(5*time)+.055*Math.Cos(flap);
-        double lean=.632*power-this.pitch;
+        double f=Sat(elapsed/duration),remain=duration-elapsed;
+        double launch=Ease(elapsed/.136),finish=Ease(remain/.158);
+        double flare=Ease((.31-remain)/.21);
+        brake=flare*Ease(remain/.092);
+        compression=elapsed<0?Math.Sin(Math.PI*Sat((elapsed+.135)/.135)):0;
+        power=launch*finish;
+        tuck=Ease((elapsed-.047)/.108)*Ease((remain-.145)/.146);
+        reach=Ease((.254-remain)/.144)*Ease(remain/.109);
+        fan=brake*(.76+.18*Math.Sin(6*f));
+        // One short gathered interval in a longer crossing. Trunk pitch
+        // and wing extension stay independent until the feet touch down.
+        double gather=duration<.97?0:Ease((f-.34)/.074)*Ease((.55-f)/.094);
+        extension=Ease((elapsed+.014)/.085)*Ease(remain/.084)*(1-.953*gather);
+        if(reach>.37&&extension>.6)Flared++;
+        if(gather>.72&&power>.90)Gathered++;
+        double climb=Math.Max(-.32,Math.Min(.32,slope));
+        pitch=power*(climb*(1-flare)+.16*Math.Cos(Math.PI*f)+.53*flare);
+        double turns=Math.Max(4,Math.Round(duration*(gray?7.5:7.15)));
+        double tempo=f+.022*Math.Sin(2*Math.PI*f);
+        flap=2*Math.PI*turns*tempo-.8+.19*Math.Sin(11*f);
+        bank=.106*Math.Sin(2*Math.PI*f)+(gray?-.038:.038)*Math.Cos(flap)*power;
+        double lean=.693*power-pitch;
         ca=Math.Cos(lean);sa=Math.Sin(lean);
-        double neck=-.638*power+.38*this.pitch;
+        double neck=-.674*power+.76*pitch+.095*brake;
         hc=Math.Cos(neck);hs=Math.Sin(neck);
-        double tail=power*(.087*Math.Sin(flap-1.1)+.19*this.pitch);
+        double tail=power*(.079*Math.Sin(flap-1.1)-.12*climb)-.30*brake;
         tailC=Math.Cos(tail);tailS=Math.Sin(tail);
-        bob=power*(3.4*Math.Sin(flap-.4)+2*Math.Sin(7*time));
+        bob=power*(3.9*Math.Sin(flap-.42)*(1-gather)+1.9*Math.Sin(7*time));
         Array.Clear(rgba,0,rgba.Length);
-        if(power>.002)Wing(-1);
+        if(extension>.061)Wing(-1);
         Torso();
-        if(power>.002)Wing(1);
+        if(extension>.061)Wing(1);
         var d=layer.LockBits(new Rectangle(0,0,W,H),ImageLockMode.WriteOnly,PixelFormat.Format32bppPArgb);
         try{Marshal.Copy(rgba,0,d.Scan0,rgba.Length);}finally{layer.UnlockBits(d);}
         var restore=g.Save();

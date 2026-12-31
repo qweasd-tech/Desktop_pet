@@ -25,6 +25,8 @@ sealed class Companion : IDisposable {
     Beat act;
     double elapsed,t,origin,shift,excited;
     string mode="idle";
+    public int GrainsTaken {get;private set;}
+    bool contacted;
     double modeTime,restWeight,walkWeight,petWeight,chewWeight;
     const int Count=14, Step=10;
     readonly double[][] bind=new double[6][];
@@ -105,6 +107,12 @@ sealed class Companion : IDisposable {
                 var d=pic.LockBits(new Rectangle(0,0,cell,cell),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
                 try{Marshal.Copy(d.Scan0,a,0,a.Length);}finally{pic.UnlockBits(d);}
                 for(int i=0;i<a.Length;i++)if(((uint)a[i]>>24)<11)a[i]=0;
+                if(bird&&k==3){
+                    // The front toe touches the bill on the printed contact pose.
+                    // Leave the two silhouettes separate before articulating them.
+                    for(int y=297;y<cell;y++)
+                        for(int x=gray?89:223;x<(gray?112:240);x++)a[y*cell+x]=0;
+                }
                 if(dog&&k==1)tail=pic.Clone(new Rectangle(321,257,185,216),PixelFormat.Format32bppPArgb);
                 if(dog&&k<4){
                     int edge=k==1?325:k==2?333:337;
@@ -126,6 +134,7 @@ sealed class Companion : IDisposable {
         if(cue!="side"&&cue!="perch"&&cue!="walk"&&cue!="rest"&&cue!="eat"&&cue!="pet"&&cue!="idle")return;
         if(mode==cue&&cue!="pet"&&cue!="eat")return;
         mode=cue;modeTime=0;
+        if(cue=="eat")GrainsTaken=0;
         if(cue=="pet"||cue=="eat")excited=2.8;
         plan.Clear();
         // Keep the fraction already played. Complete the current gesture
@@ -201,7 +210,7 @@ sealed class Companion : IDisposable {
     void Next(){
         if(act!=null){old=act.pose;shift=act.end;}
         if(plan.Count==0)Plan();
-        origin=shift;act=plan.Dequeue();
+        origin=shift;act=plan.Dequeue();contacted=false;
     }
     static double Clamp(double x){return x<0?0:x>1?1:x;}
     static double Ease(double x){x=Clamp(x);return x*x*(3-2*x);}
@@ -330,7 +339,18 @@ sealed class Companion : IDisposable {
         }
         int stride=Grid+1;
         for(int j=0,n=0;j<=Grid;j++)for(int i=0;i<=Grid;i++,n++){
-            UV z=Project(i*(cell-1.0)/Grid,j*(cell-1.0)/Grid,cage);
+            double sx=i*(cell-1.0)/Grid,sy=j*(cell-1.0)/Grid;
+            UV z=Project(sx,sy,cage);
+            if(key==3&&sy>272){
+                bool left=bind[2][6]<180;
+                double toe=Ease((sy-272)/21)*Ease((left?sx-92:237-sx)/12);
+                if(toe>0){
+                    double joint=Ease((left?188-sx:sx-160)/36);
+                    double ox=Mix(cage[24]-xj[12],cage[26]-xj[13],joint);
+                    double oy=Mix(cage[25]-yj[12],cage[27]-yj[13],joint);
+                    z.x=Mix(z.x,sx+ox,toe);z.y=Mix(z.y,sy+oy,toe);
+                }
+            }
             z.x=z.x/scale-.5;z.y=z.y/scale-.5;veil[n]=z;
         }
         for(int j=Grid-1;j>=0;j--)for(int i=0;i<Grid;i++){
@@ -408,6 +428,9 @@ sealed class Companion : IDisposable {
         double f=Clamp(elapsed/act.span),u=Ease(f);
         double chase=1-Math.Exp(-dt*12);
         int p=act.pose;
+        if(bird&&mode=="eat"&&p==3&&u>.94&&!contacted){
+            contacted=true;GrainsTaken++;
+        }
         restWeight+=((mode=="rest"&&p==4&&bird?1:0)-restWeight)*(1-Math.Exp(-dt*5));
         petWeight+=((mode=="pet"?1:0)-petWeight)*chase;
         walkWeight+=((mode=="walk"&&!bird?1:0)-walkWeight)*chase;

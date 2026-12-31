@@ -1020,11 +1020,11 @@ sealed class Station:Form {
    foreach(var pet in pets)pet.Hide();
    backdrop.Close();
    AviWriter.Check(stage,total);
-   if(draws<200||cue!=cues.Length||flightFrames<50||pets[2].play.Arrivals<2||pets[2].play.Bites!=1||
+   if(draws<200||cue!=cues.Length||flightFrames<50||pets[2].play.Arrivals<2||pets[2].play.Bites!=1||pets[2].play.SeedContacts<4||
     pets[3].play.Arrivals<2||pets[3].play.Sleeps!=1||pets[3].play.Touches==0||pets[4].play.Sleeps==0||
     pets[4].play.Touches==0||pets[5].play.Bites==0)throw new InvalidDataException("Demo cues incomplete");
    File.Move(stage,movie);
-   File.AppendAllText(Disk.PathFor("check.txt"),"Perches, seed, palm, rest, head strokes and return OK. Bird scene updates "+birdFrames+", flight sequence updates "+flightFrames+"\r\nLive updates "+draws+", frames "+frames+", "+width+" x "+height+", 26 s. AVI readback OK\r\n");
+   File.AppendAllText(Disk.PathFor("check.txt"),"Perches, seed, palm, rest, head strokes and return OK. Seed contacts "+pets[2].play.SeedContacts+". Bird scene updates "+birdFrames+", flight sequence updates "+flightFrames+"\r\nLive updates "+draws+", frames "+frames+", "+width+" x "+height+", 26 s. AVI readback OK\r\n");
    using(var receipt=new Bitmap(800,510))
    using(var g=Graphics.FromImage(receipt))
    using(var font=new Font("Consolas",12f)){

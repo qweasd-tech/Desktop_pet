@@ -83,6 +83,7 @@ sealed class Playfield : IDisposable {
  Point screenPoint;
  public Point DrawAt;
  public int Arrivals,Bites,Touches,Sleeps;
+ public int SeedContacts {get{return pose.GrainsTaken;}}
  public bool Moving {get{return travel;}}
  public bool OnPalm {get{return onHand;}}
  public int LastSize {get{return (int)size;}}
@@ -257,7 +258,8 @@ sealed class Playfield : IDisposable {
  void Seeds(){
   if(mode!="feed"){gift.Off();return;}
   double after=travel?-10:clock-landed;
-  int count=bird?(after<.4?7:after<1.14?5:after<1.91?3:after<2.65?2:0):(after<.8?3:after<1.2?2:after<1.65?1:0);
+  int n=travel?0:pose.GrainsTaken;
+  int count=bird?(n==0?7:n==1?5:n==2?3:n==3?2:0):(after<.8?3:after<1.2?2:after<1.65?1:0);
   if(count==0){gift.Off();return;}
   int width=Math.Max(27,I(destSize*(bird?.28:.21))),h=width;
   if(count!=grainCount){
@@ -297,7 +299,7 @@ sealed class Playfield : IDisposable {
   if(!travel&&pending!=null){
    string next=pending;pending=null;Command(next,screenPoint);
   }
-  if(!travel&&mode=="feed"&&clock-landed>(bird?3.05:2.47)&&clock-brush>2.18)Command("home",Point.Empty);
+  if(!travel&&mode=="feed"&&clock-landed>(bird?3.34:2.47)&&clock-brush>2.18)Command("home",Point.Empty);
   if(travel){
    double q=clock-start-(bird?.40:.26),f=Bound(q/duration,0,1);
    double u=Smooth(f),an=Math.Sin(Math.PI*f);

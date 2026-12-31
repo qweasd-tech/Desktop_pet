@@ -1023,13 +1023,29 @@ sealed class Station:Form {
     pets[3].play.Arrivals<2||pets[3].play.Sleeps!=1)throw new InvalidDataException("Bird cues incomplete");
    for(int id=2;id<=3;id++){
     var fly=pets[id].play;
-    File.AppendAllText(Disk.PathFor("check.txt"),"Finch "+id+" flare frames "+fly.Flared+", folded pass frames "+fly.Gathered+"\r\n");
-    if(fly.Flared<1||(id==2&&fly.Gathered<1))throw new InvalidDataException("Missing flight phases");
+    File.AppendAllText(Disk.PathFor("check.txt"),"Finch "+id+" flare frames "+fly.Flared+", folded pass frames "+fly.Gathered+", glide "+fly.Descents+", climb "+fly.Ascents+", touchdown "+fly.Cushion+"\r\n");
+    if(fly.Flared<1||fly.Cushion<2||fly.Descents<1||fly.Ascents<1||fly.Gathered<1)throw new InvalidDataException("Missing flight phases");
    }
    for(int id=4;id<=5;id++){
     var play=pets[id].play;
     File.AppendAllText(Disk.PathFor("check.txt"),(id==4?"Calico":"Corgi")+" 3D mesh triangles "+play.Triangles+", paw events "+play.PawSteps+", morsels "+play.MealCount+", arrivals "+play.Arrivals+"\r\n");
     if(play.Triangles<2800||play.Arrivals<2||play.PawSteps<12||play.MealCount!=3)throw new InvalidDataException("Incomplete gait or meal");
+   }
+   // Exercise a close, level target separately from the two rail journeys.
+   var probe=pets[2];
+   int originalRail=probe.slot.perch;
+   probe.slot.perch=0;
+   using(var actor=new Companion("white",Media.Photos["birds"]))
+   using(var field=new Playfield(probe,actor)){
+    field.PreviewArea=r;
+    field.PreviewTarget=new Point(probe.slot.x+probe.slot.w,probe.slot.y+(int)(probe.slot.w*.949));
+    field.Command("feed",Point.Empty);
+    Bitmap test=null;
+    try{
+     for(int step=0;step<72;step++)test=field.Paint(test,1.0/60);
+     if(field.Hops<8||field.Arrivals!=1||field.Flared>0||field.Cushion<3)throw new InvalidDataException("Short hop failed");
+     File.AppendAllText(Disk.PathFor("check.txt"),"Short hop and foot contact OK. Airborne steps "+field.Hops+"\r\n");
+    }finally{if(test!=null)test.Dispose();probe.slot.perch=originalRail;}
    }
    File.Move(stage,movie);
    File.AppendAllText(Disk.PathFor("check.txt"),"Perches, seed, palm, rest and return OK. Seed contacts "+pets[2].play.SeedContacts+". Bird scene updates "+birdFrames+", flight sequence updates "+flightFrames+"\r\nLive updates "+draws+", frames "+frames+", "+width+" x "+height+", 36 s. AVI readback OK\r\n");

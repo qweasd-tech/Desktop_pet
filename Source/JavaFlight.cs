@@ -17,7 +17,15 @@ internal sealed class JavaFlight : IDisposable {
     readonly Vertex[] body=new Vertex[(BodyN+1)*(BodyN+1)];
     readonly Vertex[] wing=new Vertex[(Ribs+1)*(Vanes+1)];
     double power, ca,sa, hc,hs, tailC,tailS, bob, flap, bank, pitch;
-    double tuck, reach, fan, extension, brake, compression;
+    double tuck, reach, fan, extension, brake, compression, push, settle;
+    public int Descents {get;private set;}
+    public int Ascents {get;private set;}
+    public int Cushion {get;private set;}
+    public int Hops {get;private set;}
+    public const double Contact=.135;
+    public static double Drop(double height,double width) {
+        return Ease((height/Math.Max(1,width)-.14)/.82);
+    }
     // Flight state is evaluated from elapsed seconds, not the desktop's FPS.
     public int Flared {get;private set;}
     public int Gathered {get;private set;}
@@ -103,27 +111,29 @@ internal sealed class JavaFlight : IDisposable {
     // tail and ankle hinges retract independently of the shoulders.
     Vertex Joint(double x,double y) {
         double sx=x,sy=y;
-        double leg=Ease((y-270)/62)*Ease((x-97)/28);
+        double leg=Sat((y-254)/79)*Ease((x-108)/37);
         // Toe-down push, then tuck behind the breast. During approach the
         // feet come forward while the primaries are still spread.
-        x+=leg*(63*reach-9*tuck);
-        y-=leg*(40*tuck+8*reach);
-        y+=compression*Ease((325-sy)/139)*17;
-        x+=compression*Ease((320-sy)/200)*10;
+        x+=leg*(56*reach-13*tuck-17*push);
+        y-=leg*(67*tuck+6*reach);
+        double flex=Ease((baseline-sy)/129);
+        // When the toes grip, let the breast carry on for a moment.
+        y+=flex*(compression*24+settle*27-14*push);
+        x+=flex*(compression*17+12*settle+23*push);
         double tail=Ease((123-sx)/59)*Ease((sy-196)/68);
         double tx=x-105,ty=y-237;
         x+=tail*((tailC-1)*tx-tailS*ty);
         y+=tail*(tailS*tx+(tailC-1)*ty);
         // Spread rectrices about the shaft without moving the tail base.
         double spread=(ty+.69*tx)*tail*fan;
-        x+=.35*spread-12*fan*tail;y+=.58*spread+5*tail*fan;
+        x+=.35*spread-12*fan*tail;y+=.77*spread+6*tail*fan-tail*(compression*15+settle*20);
         double head=Ease((166-y)/87);
         double nx=x-222,ny=y-93;
         x+=head*((hc-1)*nx-hs*ny);
         y+=head*(hs*nx+(hc-1)*ny);
         double px=x-182,py=y-165;
-        double X=-14+ca*px-sa*py+13*power*head;
-        double Y=165-baseline+bob*(1-head*.65)+(sa*px+ca*py)*(1-.096*power*(1-head));
+        double X=-14+ca*px-sa*py+power*(18*head-5*tail);
+        double Y=165-baseline+bob*(1-head*.65)+(sa*px+ca*py)*(1-.122*power*(1-head));
         double shade=1-.075*power*Ease((sy-105)/80)*Ease((212-sx)/110);
         return new Vertex(X,Y,gray?361-sx:sx,sy,shade);
     }
@@ -161,13 +171,13 @@ internal sealed class JavaFlight : IDisposable {
                 depth+=span*Math.Cos(angle);
                 horiz+=span*sweep;
             }
-            double chord=76+61*Math.Sin(2.3*s)-45*Ease((s-.55)/.33);
+            double chord=73+55*Math.Sin(2.3*s)-45*Ease((s-.55)/.33);
             chord*=(1-.32*fold*wrist)*(1+.27*brake*wrist+.1*(1-fold)*s);
             double tip=Ease((s-.73)/.27);
             chord*=1-.89*tip;
             double light=(side<0?.82:.975)+.065*Math.Sin(angle+.35)-.05*s;
             double twist=Math.Cos(flap-.8*s)*.21+.12*Math.Sin(3.8*s);
-            double rim=.22+.19*bank+.045*brake;
+            double rim=.246+.21*bank+.052*brake;
             for(int i=0;i<=Vanes;i++,k++){
                 double v=(double)i/Vanes;
                 // Each pair of ribs terminates in one overlapping primary.
@@ -190,36 +200,59 @@ internal sealed class JavaFlight : IDisposable {
             }
         }
     }
-    public void Paint(Graphics g,float cx,float foot,float size,bool right,double time,double elapsed,double duration,double slope){
+    // Evaluate a leap, a descending glide or a powered crossing. The same
+    // pose at t=0 and after contact joins each manoeuvre to the perched rig.
+    public void Paint(Graphics g,float cx,float foot,float size,bool right,double time,double elapsed,double duration,double slope,double down,double climb,bool hop){
         if(size<1)return;
         double f=Sat(elapsed/duration),remain=duration-elapsed;
-        double launch=Ease(elapsed/.136),finish=Ease(remain/.158);
-        double flare=Ease((.31-remain)/.21);
-        brake=flare*Ease(remain/.092);
+        double contact=Sat(-remain/Contact);
+        settle=Math.Sin(Math.PI*contact)*(1.18-.61*contact);
         compression=elapsed<0?Math.Sin(Math.PI*Sat((elapsed+.135)/.135)):0;
+        push=Ease((elapsed+.076)/.076)*Ease(1-elapsed/.098);
+        double launch=Ease(elapsed/(hop?.064:.115)),finish=Ease(remain/(hop?.086:.142));
+        double approach=Math.Min(.32,duration*.39);
+        double flare=Ease((approach-remain)/(approach*.677));
+        brake=flare*Ease(remain/.092);
         power=launch*finish;
-        tuck=Ease((elapsed-.047)/.108)*Ease((remain-.145)/.146);
-        reach=Ease((.254-remain)/.144)*Ease(remain/.109);
-        fan=brake*(.76+.18*Math.Sin(6*f));
-        // One short gathered interval in a longer crossing. Trunk pitch
-        // and wing extension stay independent until the feet touch down.
-        double gather=duration<.97?0:Ease((f-.34)/.074)*Ease((.55-f)/.094);
-        extension=Ease((elapsed+.014)/.085)*Ease(remain/.084)*(1-.953*gather);
-        if(reach>.37&&extension>.6)Flared++;
-        if(gather>.72&&power>.90)Gathered++;
-        double climb=Math.Max(-.32,Math.Min(.32,slope));
-        pitch=power*(climb*(1-flare)+.16*Math.Cos(Math.PI*f)+.53*flare);
-        double turns=Math.Max(4,Math.Round(duration*(gray?7.5:7.15)));
-        double tempo=f+.022*Math.Sin(2*Math.PI*f);
-        flap=2*Math.PI*turns*tempo-.8+.19*Math.Sin(11*f);
-        bank=.106*Math.Sin(2*Math.PI*f)+(gray?-.038:.038)*Math.Cos(flap)*power;
-        double lean=.693*power-pitch;
+        // Flex the tarsus after leaving the support, bring the toes forward
+        // before contact, then keep the toes stationary during compression.
+        tuck=Ease((elapsed-.036)/.115)*Ease((remain-.14)/.128);
+        reach=Ease((.252-remain)/.151)*Ease(remain/.108);
+        fan=brake*(.87+.16*Math.Sin(6*f));
+        double startBeat=Math.Min(.37*duration,.395)*down+.027*(1-climb);
+        double flying=Ease((elapsed-startBeat)/.077);
+        double bound=duration<.96?0:(1-down)*(1-climb)*Ease((f-.33)/.082)*Ease((.56-f)/.09);
+        extension=flying*Ease((remain+.08)/.142)*(1-bound);
+        double gather=Math.Max(bound,down*(1-flying));
+        double tilt=Math.Max(-.34,Math.Min(.34,slope));
+        pitch=power*((tilt+.117*Math.Cos(Math.PI*f))*(1-flare)+.455*flare);
+        double hz=(gray?8.2:7.9)+climb*.88;
+        double cycles=(duration-startBeat)*hz;
+        // End each approach in a closing stroke without resetting phase.
+        double turns=Math.Max(2,Math.Round(cycles));
+        double t=Sat((elapsed-startBeat)/(duration-startBeat));
+        double tempo=t+.017*Math.Sin(2*Math.PI*t)+.005*Math.Sin(4*Math.PI*t);
+        flap=2*Math.PI*turns*tempo+.18+.75*contact;
+        bank=.101*Math.Sin(2*Math.PI*f)+(gray?-.04:.04)*Math.Cos(flap)*power;
+        if(hop){
+            extension=brake=fan=bank=0;
+            reach=.51*Ease((f-.16)/.32)*Ease((1-f)/.31);
+            tuck=.095*Math.Sin(Math.PI*f);
+            power*=.29;pitch=0;
+            if(f>0&&f<1)Hops++;
+        }
+        if(reach>.37&&extension>.60)Flared++;
+        if(gather>.70&&power>.87)Gathered++;
+        if(down>.60&&power>.76&&extension<.10)Descents++;
+        if(climb>.60&&elapsed>.08&&elapsed<.21&&extension>.67)Ascents++;
+        if(contact>0&&contact<1&&settle>.35)Cushion++;
+        double lean=.675*power-pitch;
         ca=Math.Cos(lean);sa=Math.Sin(lean);
-        double neck=-.674*power+.76*pitch+.095*brake;
+        double neck=-.646*power+.80*pitch+.080*brake+.085*compression+.044*settle;
         hc=Math.Cos(neck);hs=Math.Sin(neck);
-        double tail=power*(.079*Math.Sin(flap-1.1)-.12*climb)-.30*brake;
+        double tail=power*(.055*Math.Sin(flap-1.1)*extension-.075*tilt)-.36*brake;
         tailC=Math.Cos(tail);tailS=Math.Sin(tail);
-        bob=power*(3.9*Math.Sin(flap-.42)*(1-gather)+1.9*Math.Sin(7*time));
+        bob=power*(3.0*Math.Sin(flap-.42)*extension+1.16*Math.Sin(7*time));
         Array.Clear(rgba,0,rgba.Length);
         if(extension>.061)Wing(-1);
         Torso();

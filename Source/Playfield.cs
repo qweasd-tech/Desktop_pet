@@ -105,6 +105,12 @@ sealed class Playfield : IDisposable {
  float cx,foot,size,startX,startY,startSize,tx,ty,destSize,handX,handY,handSize,foodX,foodY;
  int perchStyle,cachedRail=-1,grainCount=-1,handWidth;
  double clock,start,duration,landed,handAt,handAway=-1;
+ bool hop;
+ double down,climb;
+ public int Descents {get{return bird?wings.Descents:0;}}
+ public int Ascents {get{return bird?wings.Ascents:0;}}
+ public int Cushion {get{return bird?wings.Cushion:0;}}
+ public int Hops {get{return bird?wings.Hops:0;}}
  string mode="home",pending;
  Point screenPoint;
  public Point DrawAt;
@@ -238,8 +244,12 @@ sealed class Playfield : IDisposable {
   right=tx>cx;
   startX=cx;startY=foot;startSize=size;start=clock;mode=action;travel=true;
   double distance=Math.Sqrt((tx-cx)*(tx-cx)+(ty-foot)*(ty-foot));
-  duration=bird?Bound(.446+distance/Math.Max(490,stage.Width*.88),.62,1.87):Bound(.64+distance/Math.Max(260,Scale*2.35),.65,3.8);
-  if(!bird){
+  if(bird){
+   double span=.5*(startSize+destSize);
+   down=JavaFlight.Drop(ty-startY,span);climb=JavaFlight.Drop(startY-ty,span);
+   hop=Math.Abs(ty-startY)<.142*span && distance<span*1.02;
+   duration=hop?.185+.105*distance/span:Bound(.357+distance/Math.Max(530,stage.Width*.99),.535,1.53);
+  }else{
    rising=Math.Abs(heading-Math.PI*.5)<.001;
    fromAngle=heading;turnTime=Math.Max(.24,.32+Math.Abs((right?Math.PI:0)-heading)*.143);
    walking=true;settling=false;walkPhase=gait=chew=bow=0;eaten=0;
@@ -338,7 +348,7 @@ sealed class Playfield : IDisposable {
    double u=Smooth(f),an=Math.Sin(Math.PI*f);
    if(bird){
     // Short push-off, a longer crossing and a steeper final brake.
-    double a=.14,b=.25,weight=1-(a+b)*.5;
+    double a=hop?.07:.108,b=hop?.105:.275,weight=1-(a+b)*.5;
     u=(f<a?f*f/(2*a):f>1-b?weight-(1-f)*(1-f)/(2*b):f-.5*a)/weight;
    }else{
     double ramp=Math.Min(.3,.19/duration);
@@ -347,11 +357,16 @@ sealed class Playfield : IDisposable {
    cx=Lerp(startX,tx,u);size=Lerp(startSize,destSize,u);
    foot=Lerp(startY,ty,u);
    if(bird){
-    double clearance=Math.Max(0,foot-stage.Top-size*1.12);
-    double rise=Math.Min(stage.Height*.17,Math.Abs(tx-startX)*.132+Math.Abs(ty-startY)*.104+size*.25);
-    double arc=Math.Pow(an,1.21)*(1.19-.52*f);
-    double bound=size*.048*Math.Sin(2*Math.PI*(f-.13))*an;
-    foot-=(float)Math.Min(clearance,Math.Max(0,rise*arc+bound));
+    // Leave a high rail horizontally. On the way back, gain height early.
+    // Limit the apex smoothly when little headroom is available.
+    double v=u+u*(1-u)*(.49*climb-down*(1-.42*u));
+    foot=Lerp(startY,ty,v);
+    double clearance=Math.Max(0,foot-stage.Top-size*1.055);
+    double rise=Math.Min(stage.Height*.155,Math.Abs(tx-startX)*.102+size*.228);
+    double arc=an*(1.15-.39*f);
+    double lift=rise*arc*(1-.79*down-.46*climb);
+    if(hop)lift=4*f*(1-f)*size*.163;
+    foot-=(float)(clearance>0?clearance*Math.Tanh(lift/clearance):0);
     if(q>-.27)mirror=right==gray;
    }else{
     heading=Lerp(fromAngle,right?Math.PI:0,Smooth((clock-start-(rising?.15:0))/(turnTime-(rising?.15:0))));
@@ -360,7 +375,7 @@ sealed class Playfield : IDisposable {
     gait=Smooth(q/.125)*Smooth((duration-q)/.155);
     if(q<0)gait=.20*Math.Sin(Math.PI*Smooth((q+turnTime)/turnTime));
    }
-   if(f>=1)Land();
+   if(q>=duration+(bird?JavaFlight.Contact:0))Land();
   }
   if(!travel&&mode=="home"&&perchStyle>0){cx=RailX;foot=RailY;size=FarSize;}
   DrawRail();Palm();Seeds();
@@ -384,7 +399,7 @@ sealed class Playfield : IDisposable {
     if(blend>.001)BlendSeat(g,blend,dt);
    }else if(flying){
     double slope=.45*Math.Atan2(startY-ty,Math.Abs(tx-startX)+size*.78);
-    wings.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,right,clock,q,duration,slope);
+    wings.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,right,clock,q,duration,slope,down,climb,hop);
    }else{
     if(bird&&mirror){g.TranslateTransform(w,0);g.ScaleTransform(-1,1);}
     pose.Paint(g,w,h,dt);

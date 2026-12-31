@@ -73,26 +73,11 @@ sealed class Playfield : IDisposable {
  readonly JavaFlight wings;
  readonly Quadruped animal3;
  double heading=Math.PI*.5,fromAngle,turnTime,walkPhase,gait,bow,chew,settle,settleAngle;
- bool walking,meal,settling,rising;
- Bitmap seated;
- // Blend only at the seated/standing join. All locomotion is skinned in 3D.
- void BlendSeat(Graphics g,double weight,double dt){
-  int d=I(size);
-  if(d<2||weight<=.001)return;
-  if(seated==null||seated.Width!=d){
-   if(seated!=null)seated.Dispose();
-   seated=new Bitmap(d,d,PixelFormat.Format32bppPArgb);
-  }
-  using(var sg=Graphics.FromImage(seated)){
-   sg.Clear(Color.Transparent);
-   pose.Paint(sg,d,d,dt);
-  }
-  using(var att=new ImageAttributes()){
-   var m=new ColorMatrix();m.Matrix33=(float)weight;att.SetColorMatrix(m);
-   var dest=new Rectangle(I(cx-DrawAt.X-size*.5),I(foot-DrawAt.Y-size*.969),d,d);
-   g.DrawImage(seated,dest,0,0,d,d,GraphicsUnit.Pixel,att);
-  }
- }
+ bool walking,meal,settling;
+ // A single skinned mesh owns all awake quadruped poses, including turns.
+ double spanCycles,turnPhase;
+ public int PlantedChecks {get{return bird?0:animal3.PlantedChecks;}}
+ public double Slip {get{return bird?0:animal3.SlideError;}}
  int eaten;
  public int PawSteps {get{return bird?0:animal3.Steps;}}
  public int MealCount {get{return bird?0:animal3.Meals;}}
@@ -154,7 +139,7 @@ sealed class Playfield : IDisposable {
  }
  public void Reset(){
   entered=false;travel=false;onHand=false;sitting=false;pending=null;hasPalm=false;
-  walking=meal=settling=false;heading=Math.PI*.5;gait=bow=chew=0;handAway=-1;mode="home";mirror=false;cachedRail=-1;HideProps();
+  walking=meal=settling=false;heading=Math.PI*.5;walkPhase=turnPhase=gait=bow=chew=0;handAway=-1;mode="home";mirror=false;cachedRail=-1;HideProps();
  }
  public void HideProps(){rail.Off();gift.Off();palm.Off();}
  void Begin(){
@@ -250,10 +235,11 @@ sealed class Playfield : IDisposable {
    hop=Math.Abs(ty-startY)<.142*span && distance<span*1.02;
    duration=hop?.185+.105*distance/span:Bound(.357+distance/Math.Max(530,stage.Width*.99),.535,1.53);
   }else{
-   rising=Math.Abs(heading-Math.PI*.5)<.001;
-   fromAngle=heading;turnTime=Math.Max(.24,.32+Math.Abs((right?Math.PI:0)-heading)*.143);
+
+   fromAngle=heading;turnTime=.22+.197*Math.Abs((right?Math.PI:0)-heading);
    walking=true;settling=false;walkPhase=gait=chew=bow=0;eaten=0;
-   animal3.NewWalk();
+   spanCycles=distance/(animal3.GaitLength*.5*(startSize+destSize));
+   animal3.NewWalk(spanCycles);
    duration=Math.Max(.55,distance/Math.Max(60,(dog?.89:.84)*.5*(startSize+destSize))+.19);
   }
   if(action=="feed"){
@@ -335,7 +321,7 @@ sealed class Playfield : IDisposable {
     if(age>2.45){meal=false;chew=bow=0;if(pending==null)Command("home",Point.Empty);}
    }
    if(settling){
-    double end=clock-settle;heading=Lerp(settleAngle,Math.PI/2,Smooth(end/.46));
+    double end=clock-settle;turnPhase=Bound(end/.55,0,1);heading=Lerp(settleAngle,Math.PI/2,Smooth(turnPhase));
     if(end>.64){settling=false;heading=Math.PI*.5;pose.Cue(sitting?"rest":"idle");}
    }
   }
@@ -369,11 +355,11 @@ sealed class Playfield : IDisposable {
     foot-=(float)(clearance>0?clearance*Math.Tanh(lift/clearance):0);
     if(q>-.27)mirror=right==gray;
    }else{
-    heading=Lerp(fromAngle,right?Math.PI:0,Smooth((clock-start-(rising?.15:0))/(turnTime-(rising?.15:0))));
-    double distance=Math.Sqrt((tx-startX)*(tx-startX)+(ty-startY)*(ty-startY));
-    walkPhase=u*distance/(animal3.GaitLength*.5*(startSize+destSize));
+    turnPhase=Bound((clock-start)/turnTime,0,1);
+    heading=Lerp(fromAngle,right?Math.PI:0,Smooth(turnPhase));
+    walkPhase=spanCycles*u;
     gait=Smooth(q/.125)*Smooth((duration-q)/.155);
-    if(q<0)gait=.20*Math.Sin(Math.PI*Smooth((q+turnTime)/turnTime));
+    if(q<0)gait=0;
    }
    if(q>=duration+(bird?JavaFlight.Contact:0))Land();
   }
@@ -384,7 +370,7 @@ sealed class Playfield : IDisposable {
   Advance(dt);
   double q=clock-start-.4;
   bool flying=bird&&travel&&q>-.135;
-  bool quadruped=!bird&&(walking||meal||settling);
+  bool quadruped=!bird&&(walking||meal||settling||!sitting);
   int w=quadruped?I(size*2.16):flying?I(size*1.76):I(size),h=quadruped?I(size*1.25):flying?I(size*1.67):w;
   w=Math.Max(1,w);h=Math.Max(1,h);
   if(output==null||output.Width!=w||output.Height!=h){
@@ -394,9 +380,8 @@ sealed class Playfield : IDisposable {
   using(var g=Graphics.FromImage(output)){
    g.Clear(Color.Transparent);
    if(quadruped){
-    double blend=settling?Smooth((clock-settle-.42)/.20):walking&&rising?1-Smooth((clock-start)/.19):0;
-    if(blend<.999)animal3.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,clock,walkPhase,gait,heading,bow,chew,1-blend);
-    if(blend>.001)BlendSeat(g,blend,dt);
+    animal3.Turn(turnPhase);
+    animal3.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,clock,walkPhase,gait,heading,bow,chew,1);
    }else if(flying){
     double slope=.45*Math.Atan2(startY-ty,Math.Abs(tx-startX)+size*.78);
     wings.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,right,clock,q,duration,slope,down,climb,hop);
@@ -412,5 +397,5 @@ sealed class Playfield : IDisposable {
   g.DrawImageUnscaled(frame,DrawAt.X-origin.X,DrawAt.Y-origin.Y);
   gift.Composite(g,origin);
  }
- public void Dispose(){if(seated!=null)seated.Dispose();rail.Dispose();gift.Dispose();palm.Dispose();if(wings!=null)wings.Dispose();if(animal3!=null)animal3.Dispose();}
+ public void Dispose(){rail.Dispose();gift.Dispose();palm.Dispose();if(wings!=null)wings.Dispose();if(animal3!=null)animal3.Dispose();}
 }

@@ -1029,6 +1029,8 @@ sealed class Station:Form {
    for(int id=4;id<=5;id++){
     var play=pets[id].play;
     File.AppendAllText(Disk.PathFor("check.txt"),(id==4?"Calico":"Corgi")+" 3D mesh triangles "+play.Triangles+", paw events "+play.PawSteps+", morsels "+play.MealCount+", arrivals "+play.Arrivals+"\r\n");
+    File.AppendAllText(Disk.PathFor("check.txt"),"Stance samples "+play.PlantedChecks+", maximum longitudinal slip in rig units "+play.Slip.ToString("G5")+"\r\n");
+    if(play.PlantedChecks<30||play.Slip>.001)throw new InvalidDataException("Moving contact paw");
     if(play.Triangles<2800||play.Arrivals<2||play.PawSteps<12||play.MealCount!=3)throw new InvalidDataException("Incomplete gait or meal");
    }
    // Exercise a close, level target separately from the two rail journeys.

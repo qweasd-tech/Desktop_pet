@@ -35,9 +35,9 @@ internal sealed class JavaFlight : IDisposable {
     public int Flared {get;private set;}
     public int Gathered {get;private set;}
     struct Vertex {
-        public double X,Y,U,V,L;
+        public double X,Y,U,V,L,A;
         public Vertex(double x,double y,double u,double v,double light) {
-            X=x*K+W*.5; Y=y*K+340; U=u;V=v;L=light;
+            X=x*K+W*.5; Y=y*K+340; U=u;V=v;L=light;A=1;
         }
     }
     public JavaFlight(bool gray,Bitmap sheet) {
@@ -91,6 +91,10 @@ internal sealed class JavaFlight : IDisposable {
                 if(i<0||j<0||i>=Cell-1||j>=Cell-1)continue;
                 int fx=(int)((tu-i)*256),fy=(int)((tv-j)*256);
                 int pix=Lerp(Lerp(src[idx],src[idx+1],fx),Lerp(src[idx+Cell],src[idx+Cell+1],fx),fy);
+                if(src==plume){
+                    double cover=t*a.A+u*b.A+v*c.A;
+                    if(cover<.999)pix=Lerp(0,pix,(int)(256*Sat(cover)));
+                }
                 int alpha=(int)((uint)pix>>24);
                 if(alpha<5)continue;
                 double lit=t*a.L+u*b.L+v*c.L;
@@ -191,7 +195,7 @@ internal sealed class JavaFlight : IDisposable {
             chord*=1-.25*fold*wrist+.074*brake;
             double feather=Ease((s-.44)/.47);
             double tipRoll=.13*Math.Cos(flap-.32-.47*s)+.068*Math.Sin(s*Math.PI);
-            double ex=side*.18*dz,ey=side*.245*dz;
+            double ex=side*(.232*dz+8*s),ey=side*.237*dz;
             double light=(side<0?.87:.995)+.056*Math.Sin(angle+.35)-.027*s;
             if(j==Ribs&&extension>.9)WingReach=Math.Max(WingReach,Math.Sqrt(dy*dy+dz*dz+sweep*sweep));
             for(int i=0;i<=Vanes;i++,k++){
@@ -209,6 +213,7 @@ internal sealed class JavaFlight : IDisposable {
                 double V=Mix(146+135*s-7*arc,167+117*s+8*arc,v);
                 double lit=light+.059*(.5-v)+.017*feather*Math.Cos(14*Math.PI*v);
                 wing[k]=new Vertex(X,Y,U,V,lit);
+                wing[k].A=Ease(s/.17)*Ease((extension-.06)/.25);
                 if(i>0&&j>0)Patch(wing,k-Vanes-2,Vanes+1,plume);
             }
         }

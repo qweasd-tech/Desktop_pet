@@ -386,12 +386,12 @@ sealed class Quadruped : IDisposable {
    double y=Mix(a.Y(v.x,v.y),b.Y(v.x,v.y),v.mix)-ground;
    double z=v.z+Mix(a.z,b.z,v.mix);
    if(v.neck>0){
-    double weight=v.neck-.0001;
+    double guide=v.neck-.0001;
     // Continuous nape / throat guides, independent of skull pitch.
-    double ex=Mix(a.X(v.x,v.y),v.x+(bones[Head].X(nx,ny)-nx)*(1-dip),weight);
-    double ey=Mix(a.Y(v.x,v.y),v.y+(bones[Head].Y(nx,ny)-ny)*(1-dip),weight);
-    x=Mix(ex,v.bx+3*foodBeat*weight,dip)-center;
-    y=Mix(ey,v.by+neckLift*weight,dip)-ground;
+    double ex=Mix(a.X(v.x,v.y),v.x+(bones[Head].X(nx,ny)-nx)*(1-dip),guide);
+    double ey=Mix(a.Y(v.x,v.y),v.y+(bones[Head].Y(nx,ny)-ny)*(1-dip),guide);
+    x=Mix(ex,v.bx+3*foodBeat*guide,dip)-center;
+    y=Mix(ey,v.by+neckLift*guide,dip)-ground;
    }
    if(v.face>0){
     // The animal looks over the turning shoulder before the rump follows.

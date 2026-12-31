@@ -14,7 +14,7 @@ sealed class Quadruped : IDisposable {
  const int W=1536,H=512;
  readonly bool dog;
  readonly double center,unit,ground,nx,ny;
- readonly int[] side,front;
+ readonly int[] side,front,blink;
  struct Bone {
   public double c,s,x,y,z;
   public void Set(double ax,double ay,double bx,double by,double angle,double dz){
@@ -88,6 +88,7 @@ sealed class Quadruped : IDisposable {
   nx=dog?405:414;ny=dog?143:119;
   side=Coat(Media.Photos["coats"],0,dog?512:0,W);
   front=Coat(Media.Photos[dog?"dog":"cat"],0,0,512);
+  blink=Coat(Media.Photos[dog?"dog":"cat"],0,512,512);
   Body();Skull();
   for(int i=0;i<4;i++)Limbs(i);
   Brush();
@@ -280,7 +281,8 @@ sealed class Quadruped : IDisposable {
   double a=q[Math.Max(0,n-1)],b=q[n],c=q[n+1],d=q[Math.Min(8,n+2)];
   return b+.5*f*((c-a)+f*(2*a-5*b+4*c-d+f*(3*(b-c)+d-a)));
  }
- double walkEnd,pivot;
+ double walkEnd,pivot,sit,blinkAmount,restTime;
+ public void Sit(double amount){sit=amount;}
  public int PlantedChecks {get;private set;}
  public double SlideError {get;private set;}
  readonly double[] lastPlant=new double[4],lastBlock=new double[4];
@@ -345,7 +347,9 @@ sealed class Quadruped : IDisposable {
  void Pose(double t,double stride,double strength,double lean,double angle,double nibble){
   yaw=angle;turnSin=Math.Sin(yaw);turnCos=Math.Cos(yaw);
   double beat=2*Pi*stride;
-  dip=lean;foodBeat=nibble;
+  dip=lean;foodBeat=nibble;restTime=t;
+  double blinkTime=(t+(dog?.8:1.7))%4.7;
+  blinkAmount=sit*Ease(blinkTime/.072)*Ease((.208-blinkTime)/.084);
   double breath=1.65*Math.Sin((dog?3.55:2.85)*t);
   double rise=-strength*(2.5+3.9*Math.Cos(2*beat-.6))+breath;
   double chest=rise+lean*(dog?32:36)+strength*3*Math.Sin(beat);
@@ -363,7 +367,7 @@ sealed class Quadruped : IDisposable {
   double pitch=-(dog?.87:1.04)*lean-.14*liftOff-.047*strength+.021*strength*Math.Cos(2*beat)-.024*nibble+.021*Math.Sin(2.6*t)*observe;
   bones[Head].Set(nx,ny,hx,hy,pitch,sway);
   gaze=.028*strength*Math.Sin(beat)+.057*Math.Sin(t*2.05)*observe;
-  headYaw=-.192*Math.Sin(2*yaw)+gaze;
+  headYaw=-.176*Math.Sin(2*yaw)+gaze;
   frontWeight=Ease((Math.Sin(yaw+headYaw)-.48)/.51);
   for(int i=0;i<2;i++)bones[Ear+i].From(bones[Head],431,dog?108:98,.051*Math.Cos(beat*2+i)*strength+.044*Math.Sin(5*t+i)+.14*observe*Math.Pow(Math.Max(0,Math.Cos(3.23*t+i)),24),0);
   for(int i=0;i<4;i++)Step(i,stride,strength,lean,pivot);
@@ -396,10 +400,53 @@ sealed class Quadruped : IDisposable {
     x+=ex*(Math.Cos(d)-1)+ez*Math.Sin(d);
     z+=ez*(Math.Cos(d)-1)-ex*Math.Sin(d);
    }
+   bool skull=v.face>0,tail=v.a>=Tail;
+   double anatomicalZ=z;
+   // Fold the hind limbs under the pelvis. Use a single posed mesh for
+   // the transition so sitting and walking never appear simultaneously.
+   if(sit>0){
+    if(tail){
+     double u=Clamp((v.a-Tail+v.mix)/8,0,1);
+     double axisY=Curve(tailY,8*u);
+     double wave=8*Math.Sin(3.8*restTime-u*2);
+     // The brush rests to the animal's right, curling round the haunch.
+     double curl=dog?u:Math.Sin(u*2.71);
+     double rad=(dog?69:51)*(1-.52*Ease((u-.7)/.3));
+     z=Mix(z,(dog?264:142)*curl+v.z*.72+wave*u,sit);
+     y=Mix(y,-rad-14+(v.y-axisY)*.74+(v.x-Curve(tailX,8*u))*.32-61*(1-Ease(u/.32)),sit);
+     x=Mix(x,180-(dog?170:338)*Ease(u),sit);
+    }else if(skull){
+     z*=1+sit*(dog?.125:.166);
+     y-=sit*(dog?7:11);
+    }else{
+     bool fore=v.a>=Leg&&v.a<Leg+8;
+     double hind=fore?0:Ease((v.x-600)/218);
+     double drop=Ease((-y-6)/174);
+     y+=sit*hind*(dog?102:114)*drop;
+     z*=1+sit*(hind*(dog?.19:.32)+.045);
+     if(fore)z-=sit*Math.Sign(v.z)*(dog?8:33)*Ease((v.y-306)/141);
+     x-=sit*hind*113;
+    }
+   }
    double depthZ=-x*turnSin+z*turnCos;
    double light=v.shade*(1+.00015*depthZ-.00034*Math.Max(0,-depthZ));
+   // Bind a frontal coat to the breast and lower legs too. A side UV
+   // viewed end-on repeats a single strip of fur across the entire ruff.
+   double fu=v.fu,fv=v.fv,weight=frontWeight*v.face;
+   if(skull){
+    double phase=Ease((turnSin-.74)/.23);
+    double faceScale=dog?.962:1.025;
+    fu=Mix(fu,(dog?199:264)+faceScale*v.z,phase);
+    fv=Mix(fv,(dog?136:117)+(v.y-(dog?133:111))*(dog?.877:1.018),phase);
+   }else if(!tail){
+    weight=Ease((turnSin-.54)/.44);
+    fu=(dog?199:264)+Mix(anatomicalZ,z,sit)*.94;
+    fv=Clamp(ground+y-(dog?13:9),dog?228:187,dog?486:491);
+    if(v.a<Leg&&v.x<510)fv=Math.Max(fv,dog?227:189);
+   }
+   light=Mix(light,1-.00014*Math.Max(0,-depthZ),weight*.94);
    double k=screenScale*(1+.000062*depthZ*turnSin);
-   view[i]=new ScreenPoint{x=w*.5+k*(x*turnCos+z*turnSin),y=h*.931+k*(y-.045*depthZ),z=depthZ,u=v.u,v=v.v,fu=v.fu,fv=v.fv,light=light,face=frontWeight*v.face};
+   view[i]=new ScreenPoint{x=w*.5+k*(x*turnCos+z*turnSin),y=h*.931+k*(y-.045*depthZ),z=depthZ,u=v.u,v=v.v,fu=fu,fv=fv,light=light,face=weight};
   }
  }
  static int Interp(int a,int b,int f){
@@ -430,7 +477,15 @@ sealed class Quadruped : IDisposable {
     double z=q*a.z+u*b.z+v*c.z+900;
     if(z<depth[n])continue;
     int col=Read(side,W,q*a.u+u*b.u+v*c.u,q*a.v+u*b.v+v*c.v);
-    if(a.face>0)col=Interp(col,Read(front,H,q*a.fu+u*b.fu+v*c.fu,q*a.fv+u*b.fv+v*c.fv),(int)(a.face*256));
+    if(a.face>0){
+     double fu=q*a.fu+u*b.fu+v*c.fu,fv=q*a.fv+u*b.fv+v*c.fv;
+     int wash=Read(front,H,fu,fv);
+     if(blinkAmount>0&&fv<177&&fv>77){
+      double mask=blinkAmount*Ease((fv-77)/11)*Ease((177-fv)/14);
+      wash=Interp(wash,Read(blink,H,fu,fv-(dog?6:2)),(int)(mask*256));
+     }
+     col=Interp(col,wash,(int)(Clamp(q*a.face+u*b.face+v*c.face,0,1)*256));
+    }
     int f=(int)((q*a.light+u*b.light+v*c.light)*256);
     int red=Math.Min(255,((col>>16)&255)*f>>8),green=Math.Min(255,((col>>8)&255)*f>>8),blue=Math.Min(255,(col&255)*f>>8);
     pixels[n]=unchecked((int)0xff000000)|(red<<16)|(green<<8)|blue;depth[n]=(float)z;
@@ -446,7 +501,7 @@ sealed class Quadruped : IDisposable {
   }
   screenScale=w/(unit*2.12);
   Pose(t,stride,amount,lean,angle,chew);
-  Contact(g,x,y,size);
+  if(sit<.98)Contact(g,x,y,size);
   Transform();Array.Clear(pixels,0,pixels.Length);Array.Clear(depth,0,depth.Length);
   for(int i=0;i<indices.Length;i+=3)Face(view[indices[i]],view[indices[i+1]],view[indices[i+2]]);
   var data=image.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,PixelFormat.Format32bppPArgb);

@@ -73,7 +73,7 @@ sealed class Playfield : IDisposable {
  readonly JavaFlight wings;
  readonly Quadruped animal3;
  double heading=Math.PI*.5,fromAngle,turnTime,walkPhase,gait,bow,chew,settle,settleAngle;
- bool walking,meal,settling;
+ bool walking,meal,settling,rising;
  // A single skinned mesh owns all awake quadruped poses, including turns.
  double spanCycles,turnPhase;
  public int PlantedChecks {get{return bird?0:animal3.PlantedChecks;}}
@@ -240,7 +240,8 @@ sealed class Playfield : IDisposable {
    duration=hop?.185+.105*distance/span:Bound(.357+distance/Math.Max(530,stage.Width*.99),.535,1.53);
   }else{
 
-   fromAngle=heading;turnTime=.22+.197*Math.Abs((right?Math.PI:0)-heading);
+   rising=Math.Abs(heading-Math.PI*.5)<.001;
+   fromAngle=heading;turnTime=(rising?.36:.22)+.197*Math.Abs((right?Math.PI:0)-heading);
    walking=true;settling=false;walkPhase=gait=chew=bow=0;eaten=0;
    spanCycles=distance/(animal3.GaitLength*.5*(startSize+destSize));
    animal3.NewWalk(spanCycles);
@@ -359,7 +360,8 @@ sealed class Playfield : IDisposable {
     foot-=(float)(clearance>0?clearance*Math.Tanh(lift/clearance):0);
     if(q>-.27)mirror=right==gray;
    }else{
-    turnPhase=Bound((clock-start)/turnTime,0,1);
+    double prepare=rising?.14:0;
+    turnPhase=Bound((clock-start-prepare)/(turnTime-prepare),0,1);
     heading=Lerp(fromAngle,right?Math.PI:0,Smooth(turnPhase));
     walkPhase=spanCycles*u;
     gait=Smooth(q/.125)*Smooth((duration-q)/.155);
@@ -385,6 +387,7 @@ sealed class Playfield : IDisposable {
   using(var g=Graphics.FromImage(output)){
    g.Clear(Color.Transparent);
    if(quadruped){
+    animal3.Sit(settling?Smooth((clock-settle-.26)/.38):walking?(rising?1-Smooth((clock-start)/.365):0):meal?0:1);
     animal3.Turn(turnPhase);
     animal3.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,clock,walkPhase,gait,heading,bow,chew,1);
    }else if(palmPose){

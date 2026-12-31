@@ -990,9 +990,9 @@ sealed class Station:Form {
        case 5:pets[3].play.PreviewTarget=new Point(r.Left+width*65/100,r.Top+height*73/100);Gesture(3,"palm",Point.Empty,false);break;
        case 6:Gesture(3,"home",Point.Empty,false);break;
        case 7:Shot(3,r);break;
-       case 8:pets[4].play.PreviewTarget=new Point(r.Left+width*72/100,r.Top+height*74/100);Gesture(4,"feed",Point.Empty,false);break;
+       case 8:pets[4].play.PreviewTarget=new Point(r.Left+width*685/1000,r.Top+height*74/100);Gesture(4,"feed",Point.Empty,false);break;
        case 9:Shot(4,r);break;
-       case 10:pets[5].play.PreviewTarget=new Point(r.Left+width*28/100,r.Top+height*74/100);Gesture(5,"feed",Point.Empty,false);break;
+       case 10:pets[5].play.PreviewTarget=new Point(r.Left+width*315/1000,r.Top+height*74/100);Gesture(5,"feed",Point.Empty,false);break;
       }
      }
      if(now-prev>1.5)throw new InvalidOperationException("Capture stalled");
@@ -1048,6 +1048,10 @@ sealed class Station:Form {
     try{
      for(int step=0;step<72;step++)test=field.Paint(test,1.0/60);
      if(field.Hops<8||field.Arrivals!=1||field.Flared>0||field.Cushion<3)throw new InvalidDataException("Short hop failed");
+     field.Command("palm",Point.Empty);
+     for(int step=0;step<205;step++)test=field.Paint(test,1.0/60);
+     if(!field.OnPalm||field.RestFrames<12||field.PalmLeaks>0)throw new InvalidDataException("White finch palm contact");
+     File.AppendAllText(Disk.PathFor("check.txt"),"White finch prone frames "+field.RestFrames+", protrusions "+field.PalmLeaks+"\r\n");
      File.AppendAllText(Disk.PathFor("check.txt"),"Short hop and foot contact OK. Airborne steps "+field.Hops+"\r\n");
     }finally{if(test!=null)test.Dispose();probe.slot.perch=originalRail;}
    }

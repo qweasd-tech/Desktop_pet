@@ -90,7 +90,10 @@ sealed class Playfield : IDisposable {
  float cx,foot,size,startX,startY,startSize,tx,ty,destSize,handX,handY,handSize,foodX,foodY;
  int perchStyle,cachedRail=-1,grainCount=-1,handWidth;
  double clock,start,duration,landed,handAt,handAway=-1;
- bool hop;
+ bool hop,waking,palmDirection;
+ public int RestFrames{get{return bird?wings.RestFrames:0;}}
+ public int PalmLeaks{get{return bird?wings.PalmLeaks:0;}}
+ public double WingReach{get{return bird?wings.WingReach:0;}}
  double down,climb;
  public int Descents {get{return bird?wings.Descents:0;}}
  public int Ascents {get{return bird?wings.Ascents:0;}}
@@ -138,7 +141,7 @@ sealed class Playfield : IDisposable {
   else{x=owner.slot.x+Scale*.5f;y=owner.slot.y+Scale*(bird?.949f:.969f);w=Scale;}
  }
  public void Reset(){
-  entered=false;travel=false;onHand=false;sitting=false;pending=null;hasPalm=false;
+  entered=false;travel=false;onHand=waking=false;sitting=false;pending=null;hasPalm=false;
   walking=meal=settling=false;heading=Math.PI*.5;walkPhase=turnPhase=gait=bow=chew=0;handAway=-1;mode="home";mirror=false;cachedRail=-1;HideProps();
  }
  public void HideProps(){rail.Off();gift.Off();palm.Off();}
@@ -200,7 +203,8 @@ sealed class Playfield : IDisposable {
    }
   }
   gift.Off();sitting=false;
-  if(onHand){onHand=false;handAway=clock+.54;}
+  waking=onHand;
+  if(onHand){onHand=false;handAway=clock+.77;}
   if(goHome){Home(out tx,out ty,out destSize);}
   else{
    bool call=action=="palm";
@@ -295,7 +299,7 @@ sealed class Playfield : IDisposable {
   gift.Place(owner,I(foodX-width*.5-54*(1-fall)),I(foodY-h*.5-Math.Min(170,destSize*.9)*(1-fall*fall)-9*Math.Sin(Math.PI*bounce)),Smooth(fall*5),false);
  }
  void Land(){
-  travel=false;cx=tx;foot=ty;size=destSize;landed=clock;Arrivals++;
+  travel=waking=false;cx=tx;foot=ty;size=destSize;landed=clock;Arrivals++;
   if(!bird){
    gait=0;walking=false;
    if(mode=="feed"){Bites++;meal=true;return;}
@@ -305,7 +309,7 @@ sealed class Playfield : IDisposable {
   }
   if(mode=="feed"){Bites++;pose.Cue("eat");}
   else if(mode=="palm"){
-   onHand=bird;sitting=true;Sleeps++;pose.Cue("rest");
+   onHand=true;palmDirection=right;sitting=true;Sleeps++;
   }else pose.Cue(perchStyle>0?"perch":"idle");
  }
  public void Advance(double dt){
@@ -330,7 +334,7 @@ sealed class Playfield : IDisposable {
   }
   if(bird&&!travel&&mode=="feed"&&clock-landed>3.34)Command("home",Point.Empty);
   if(travel){
-   double q=clock-start-(bird?.40:turnTime),f=Bound(q/duration,0,1);
+   double q=clock-start-(bird?(waking?.73:.40):turnTime),f=Bound(q/duration,0,1);
    double u=Smooth(f),an=Math.Sin(Math.PI*f);
    if(bird){
     // Short push-off, a longer crossing and a steeper final brake.
@@ -368,7 +372,8 @@ sealed class Playfield : IDisposable {
  }
  public Bitmap Paint(Bitmap output,double dt){
   Advance(dt);
-  double q=clock-start-.4;
+  double q=clock-start-(waking?.73:.40);
+  bool palmPose=bird&&(onHand||(waking&&clock-start<.375));
   bool flying=bird&&travel&&q>-.135;
   bool quadruped=!bird&&(walking||meal||settling||!sitting);
   int w=quadruped?I(size*2.16):flying?I(size*1.76):I(size),h=quadruped?I(size*1.25):flying?I(size*1.67):w;
@@ -382,6 +387,8 @@ sealed class Playfield : IDisposable {
    if(quadruped){
     animal3.Turn(turnPhase);
     animal3.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,clock,walkPhase,gait,heading,bow,chew,1);
+   }else if(palmPose){
+    wings.Rest(g,cx-DrawAt.X,foot-DrawAt.Y,size,palmDirection,clock,clock-landed,waking?clock-start:0);
    }else if(flying){
     double slope=.45*Math.Atan2(startY-ty,Math.Abs(tx-startX)+size*.78);
     wings.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,right,clock,q,duration,slope,down,climb,hop);

@@ -17,7 +17,7 @@ static class Media {
  public static readonly Dictionary<string,Bitmap> Photos=new Dictionary<string,Bitmap>();
  public static void Load(){
   var assembly=Assembly.GetExecutingAssembly();
-  foreach(string name in new[]{"scene","cat","birds","dog","ocean","skin","gesture","coats"}){
+  foreach(string name in new[]{"scene","cat","birds","dog","ocean","skin","gesture","coats","nest"}){
    using(var file=assembly.GetManifestResourceStream(name+".png")){
     if(file==null)throw new InvalidDataException("Missing asset "+name);
     using(var original=new Bitmap(file))Photos[name]=new Bitmap(original);
@@ -1024,6 +1024,8 @@ sealed class Station:Form {
    for(int id=2;id<=3;id++){
     var fly=pets[id].play;
     File.AppendAllText(Disk.PathFor("check.txt"),"Finch "+id+" flare frames "+fly.Flared+", folded pass frames "+fly.Gathered+", glide "+fly.Descents+", climb "+fly.Ascents+", touchdown "+fly.Cushion+"\r\n");
+    File.AppendAllText(Disk.PathFor("check.txt"),"Span to wingtip "+fly.WingReach.ToString("F1")+", fully prone frames "+fly.RestFrames+", protrusions "+fly.PalmLeaks+"\r\n");
+    if(fly.WingReach<180||fly.WingReach>255||fly.PalmLeaks!=0||(id==3&&fly.RestFrames<12))throw new InvalidDataException("Wing span or prone contact failed");
     if(fly.Flared<1||fly.Cushion<2||fly.Descents<1||fly.Ascents<1||fly.Gathered<1)throw new InvalidDataException("Missing flight phases");
    }
    for(int id=4;id<=5;id++){

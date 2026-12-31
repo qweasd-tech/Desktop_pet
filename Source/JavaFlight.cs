@@ -7,9 +7,14 @@ using System.Runtime.InteropServices;
 // The white and grey birds use their own side view and preening plumage.
 // All measurements are in the standing bird's 453-unit local frame.
 internal sealed class JavaFlight : IDisposable {
-    const int Cell=362, W=464, H=432, BodyN=29, Ribs=28, Vanes=32;
+    const int Cell=362, W=464, H=432, BodyN=38, Ribs=38, Vanes=24;
     const double K=W/792.0;
-    readonly int[] bird, plume;
+    readonly int[] bird, plume, restful, dozing;
+    readonly int[] landing=new int[W*H];
+    double loaf;
+    public int RestFrames {get;private set;}
+    public double WingReach {get;private set;}
+    public int PalmLeaks {get;private set;}
     readonly int[] rgba=new int[W*H];
     readonly Bitmap layer=new Bitmap(W,H,PixelFormat.Format32bppPArgb);
     readonly bool gray;
@@ -39,6 +44,7 @@ internal sealed class JavaFlight : IDisposable {
         this.gray=gray; baseline=gray?333:336;
         bird=Crop(sheet,gray?2:0,1);
         plume=Crop(sheet,gray?3:1,2);
+        restful=RestCell(0);dozing=RestCell(1);
     }
     static int[] Crop(Bitmap sheet,int x,int y) {
         var a=new int[Cell*Cell];
@@ -111,11 +117,12 @@ internal sealed class JavaFlight : IDisposable {
     // tail and ankle hinges retract independently of the shoulders.
     Vertex Joint(double x,double y) {
         double sx=x,sy=y;
-        double leg=Sat((y-254)/79)*Ease((x-108)/37);
+        double leg=Sat((y-264)/66)*Ease((x-107)/31);
+        double ankle=Ease((y-263)/41)*Ease((x-104)/26);
         // Toe-down push, then tuck behind the breast. During approach the
         // feet come forward while the primaries are still spread.
-        x+=leg*(56*reach-13*tuck-17*push);
-        y-=leg*(67*tuck+6*reach);
+        x+=leg*(44*reach+12*tuck-17*push);
+        y-=leg*(63*tuck+6*reach)+ankle*15*tuck;
         double flex=Ease((baseline-sy)/129);
         // When the toes grip, let the breast carry on for a moment.
         y+=flex*(compression*24+settle*27-14*push);
@@ -135,6 +142,16 @@ internal sealed class JavaFlight : IDisposable {
         double X=-14+ca*px-sa*py+power*(18*head-5*tail);
         double Y=165-baseline+bob*(1-head*.65)+(sa*px+ca*py)*(1-.122*power*(1-head));
         double shade=1-.075*power*Ease((sy-105)/80)*Ease((212-sx)/110);
+        if(loaf>0){
+            // Fold at the ankle first. The head is translated intact and
+            // rests against the mantle while the breast reaches the palm.
+            double face=Ease((148-sy)/65),rump=Ease((131-sx)/80);
+            double cx=(sx-191)*1.24+face*34-rump*6;
+            double cy=Mix((sy-282)*.65,sy-178,face);
+            cy=Mix(cy,-22+(sy-301)*.43,rump*Ease((sy-213)/70));
+            cy-=ankle*71;
+            X=Mix(X,cx,loaf);Y=Mix(Y,cy,loaf);
+        }
         return new Vertex(X,Y,gray?361-sx:sx,sy,shade);
     }
     void Torso(){
@@ -146,55 +163,51 @@ internal sealed class JavaFlight : IDisposable {
             }
         }
     }
-    // Integrate the local span tangent from shoulder to elbow, wrist and
-    // primary tips. The near and far wing share a beat, but not a projection.
+    // Primary and secondary feather envelopes share a continuous wrist.
+    // The wing is built as span stations in 3D, then rotated about the
+    // shoulder. During recovery the elbow folds and the wrist leads the
+    // tips. No piecewise changes of direction or zigzag feather tips.
     void Wing(int side) {
-        Vertex attach=Joint(177,140);
+        Vertex attach=Joint(186,137);
         double ax=(attach.X-W*.5)/K,ay=(attach.Y-340)/K;
-        double horiz=0,up=0,depth=0,fold=Ease((Math.Cos(flap)+.2)*.94)*(1-.63*brake);
         double cp=Math.Cos(pitch),sp=Math.Sin(pitch);
+        double fold=Ease((Math.Cos(flap-.27)+.2)/1.11)*(1-.65*brake);
+        double dy=0,dz=0;
+        double span=(gray?222:218)*(1-.15*fold);
+        double shoulder=.18+(1.03+.09*brake)*Math.Sin(flap-.12)+side*bank;
         int k=0;
         for(int j=0;j<=Ribs;j++){
-            double s=(double)j/Ribs;
-            double wrist=Ease((s-.26)/.47);
-            // On recovery the wrist leads, the hand-wing folds and the tips
-            // trail the upper arm. The following downstroke opens the fan.
-            double delay=.13+.47*s+.31*wrist;
-            double angle=.14+(.99+.145*brake)*Math.Sin(flap-delay)
-                +side*bank-.10*s+.083*Math.Sin(2*flap-delay)-.49*fold*wrist;
-            double flex=fold*(.11+.64*wrist);
-            double sweep=s<.23?-.38:s<.46?.53:s<.67?-.03:-.65;
-            sweep-=flex+.10*Math.Cos(flap-.53*s);
-            double span=274.0/Ribs/Math.Sqrt(1+sweep*sweep);
-            if(j!=0){
-                up+=span*Math.Sin(angle);
-                depth+=span*Math.Cos(angle);
-                horiz+=span*sweep;
+            double s=(double)j/Ribs,wrist=Ease((s-.33)/.56);
+            double angle=shoulder-.32*s*Math.Cos(flap-.37)-.36*wrist*fold-.13*s;
+            if(j>0){
+                dy+=span/Ribs*Math.Sin(angle);
+                dz+=span/Ribs*Math.Cos(angle);
             }
-            double chord=73+55*Math.Sin(2.3*s)-45*Ease((s-.55)/.33);
-            chord*=(1-.32*fold*wrist)*(1+.27*brake*wrist+.1*(1-fold)*s);
-            double tip=Ease((s-.73)/.27);
-            chord*=1-.89*tip;
-            double light=(side<0?.82:.975)+.065*Math.Sin(angle+.35)-.05*s;
-            double twist=Math.Cos(flap-.8*s)*.21+.12*Math.Sin(3.8*s);
-            double rim=.246+.21*bank+.052*brake;
+            // Rounded hand-wing. The longest primary is just behind the
+            // leading edge. Secondary feathers terminate closer to the tail.
+            double arc=Math.Sin(Math.PI*s);
+            double sweep=33+25*Math.Sin(Math.PI*s*.97)-75*s*s*s-fold*(13*s+57*wrist);
+            double chord=(91+54*arc-15*s)*Math.Sqrt(Math.Max(.0002,1-Math.Pow(s,4.8)));
+            chord*=1-.25*fold*wrist+.074*brake;
+            double feather=Ease((s-.44)/.47);
+            double tipRoll=.13*Math.Cos(flap-.32-.47*s)+.068*Math.Sin(s*Math.PI);
+            double ex=side*.18*dz,ey=side*.245*dz;
+            double light=(side<0?.87:.995)+.056*Math.Sin(angle+.35)-.027*s;
+            if(j==Ribs&&extension>.9)WingReach=Math.Max(WingReach,Math.Sqrt(dy*dy+dz*dz+sweep*sweep));
             for(int i=0;i<=Vanes;i++,k++){
                 double v=(double)i/Vanes;
-                // Each pair of ribs terminates in one overlapping primary.
-                double quill=(i&1)==0?0:1;
-                double notch=quill*tip*(4.2+6.8*v)*(1+.55*brake);
-                double x=horiz+25-v*chord-.17*depth*side-20*tip+notch*.65;
-                double y=-up+(depth+24)*side*rim+(v-.4)*chord*twist+notch*Math.Sin(angle);
-                double fx=-s*129+9-v*58*(1-s);
-                double fy=s*53+(v-.5)*30*(1-s);
+                double scallop=1.35*feather*v*v*Math.Cos(12*Math.PI*s+v);
+                double x=sweep-v*chord-ex+scallop;
+                double y=-dy+ey+(v-.36)*chord*tipRoll-5*arc*Math.Sin(Math.PI*v);
+                double fx=18-141*s-85*v*(1-s);
+                double fy=22*s+(v-.48)*(1-s)*57;
                 double X=ax+Mix(fx,cp*x+sp*y,extension);
                 double Y=ay+Mix(fy,cp*y-sp*x,extension);
-                // Sample each bird's real flight feathers from its open wing.
-                double bulge=Math.Sin(Math.PI*s);
-                double U=Mix(229+69*s+13*bulge,176+117*s-6*bulge,v);
-                double V=Mix(148+128*s-11*bulge,158+122*s+8*bulge,v);
-                if(gray){U-=1.5;V+=1;}
-                double lit=light+.062*(.5-v)+.04*quill*Ease((s-.29)/.4);
+                // Stay on the feathered area of the atlas along the whole
+                // chord, including at maximum wrist extension.
+                double U=Mix(230+62*s+14*arc,178+112*s-9*arc,v);
+                double V=Mix(146+135*s-7*arc,167+117*s+8*arc,v);
+                double lit=light+.059*(.5-v)+.017*feather*Math.Cos(14*Math.PI*v);
                 wing[k]=new Vertex(X,Y,U,V,lit);
                 if(i>0&&j>0)Patch(wing,k-Vanes-2,Vanes+1,plume);
             }
@@ -204,6 +217,7 @@ internal sealed class JavaFlight : IDisposable {
     // pose at t=0 and after contact joins each manoeuvre to the perched rig.
     public void Paint(Graphics g,float cx,float foot,float size,bool right,double time,double elapsed,double duration,double slope,double down,double climb,bool hop){
         if(size<1)return;
+        loaf=0;
         double f=Sat(elapsed/duration),remain=duration-elapsed;
         double contact=Sat(-remain/Contact);
         settle=Math.Sin(Math.PI*contact)*(1.18-.61*contact);
@@ -226,7 +240,7 @@ internal sealed class JavaFlight : IDisposable {
         double gather=Math.Max(bound,down*(1-flying));
         double tilt=Math.Max(-.34,Math.Min(.34,slope));
         pitch=power*((tilt+.117*Math.Cos(Math.PI*f))*(1-flare)+.455*flare);
-        double hz=(gray?8.2:7.9)+climb*.88;
+        double hz=(gray?8.4:8.15)+climb*.88;
         double cycles=(duration-startBeat)*hz;
         // End each approach in a closing stroke without resetting phase.
         double turns=Math.Max(2,Math.Round(cycles));
@@ -246,7 +260,7 @@ internal sealed class JavaFlight : IDisposable {
         if(down>.60&&power>.76&&extension<.10)Descents++;
         if(climb>.60&&elapsed>.08&&elapsed<.21&&extension>.67)Ascents++;
         if(contact>0&&contact<1&&settle>.35)Cushion++;
-        double lean=.675*power-pitch;
+        double lean=.652*power-pitch;
         ca=Math.Cos(lean);sa=Math.Sin(lean);
         double neck=-.646*power+.80*pitch+.080*brake+.085*compression+.044*settle;
         hc=Math.Cos(neck);hs=Math.Sin(neck);
@@ -257,6 +271,76 @@ internal sealed class JavaFlight : IDisposable {
         if(extension>.061)Wing(-1);
         Torso();
         if(extension>.061)Wing(1);
+        Present(g,cx,foot,size,right);
+    }
+    // Each row is a separate species. The open and sleeping exposures
+    // share a fixed breast contact, so breathing never lifts the belly.
+    int[] RestCell(int column) {
+        Bitmap sheet=Media.Photos["nest"];
+        int width=sheet.Width/2,height=sheet.Height/2;
+        using(var tile=new Bitmap(Cell,Cell,PixelFormat.Format32bppPArgb)){
+            using(var g=Graphics.FromImage(tile)){
+                g.CompositingMode=CompositingMode.SourceCopy;
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                g.DrawImage(sheet,new Rectangle(0,0,Cell,256),new Rectangle(column*width+width*22/768,gray?height:0,width*724/768,height),GraphicsUnit.Pixel);
+            }
+            return Crop(tile,0,0);
+        }
+    }
+    void RestSurface(double time,double closed,bool sleeping) {
+        double breath=Math.Sin(time*(gray?4.12:3.84));
+        int[] src=sleeping?dozing:restful;
+        int n=BodyN;
+        for(int j=0,k=0;j<=n;j++){
+            double v=52+181.0*j/n;
+            for(int i=0;i<=n;i++,k++){
+                double u=4+354.0*i/n;
+                double head=Ease((u-200)/60)*Ease((186-v)/49);
+                double breast=Ease((219-v)/71);
+                double eyeShift=(closed-(sleeping?1:0))*head;
+                double x=(u-194)*1.08+eyeShift*1.6+breast*breath*.84;
+                double y=(v-219)*1.10+eyeShift*7.25-breast*(breath*1.8+head*1.05);
+                body[k]=new Vertex(x,y,u,v,1);
+                if(i>0&&j>0)Patch(body,k-n-2,n+1,src);
+            }
+        }
+    }
+    void SavePass(){
+        Array.Copy(rgba,landing,rgba.Length);
+        Array.Clear(rgba,0,rgba.Length);
+    }
+    void Join(double q){
+        int f=(int)(256*Sat(q));
+        for(int i=0;i<rgba.Length;i++)if(landing[i]!=0||rgba[i]!=0)rgba[i]=Lerp(landing[i],rgba[i],f);
+    }
+    public void Rest(Graphics g,float cx,float foot,float size,bool right,double time,double age,double wake){
+        double rise=Ease((wake-.052)/.32);
+        loaf=Ease(age/.57)*(1-rise);
+        double closed=Ease((age-.62)/.24)*(1-Ease(wake/.115));
+        double bed=Ease((loaf-.63)/.35);
+        Array.Clear(rgba,0,rgba.Length);
+        if(bed<1){
+            ca=hc=tailC=1;sa=hs=tailS=0;
+            bob=power=fan=reach=push=compression=settle=tuck=0;
+            Torso();
+            if(bed>0)SavePass();
+        }
+        if(bed>0){
+            if(closed>0&&closed<1){
+                // During a blink, align the two eye lines before blending.
+                RestSurface(time,closed,false);SavePass();
+                RestSurface(time,closed,true);Join(closed);
+            }else RestSurface(time,closed,closed>=1);
+            if(bed<1)Join(bed);
+        }
+        if(bed>=1&&closed>=1){
+            RestFrames++;
+            // The prone atlas must not contain a projecting leg or toe.
+            for(int i=W*344;i<rgba.Length;i++)if(((uint)rgba[i]>>24)>96){PalmLeaks++;break;}
+        }
+        Present(g,cx,foot,size,right);
+    }
+    void Present(Graphics g,float cx,float foot,float size,bool right){
         var d=layer.LockBits(new Rectangle(0,0,W,H),ImageLockMode.WriteOnly,PixelFormat.Format32bppPArgb);
         try{Marshal.Copy(rgba,0,d.Scan0,rgba.Length);}finally{layer.UnlockBits(d);}
         var restore=g.Save();

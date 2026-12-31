@@ -17,7 +17,7 @@ static class Media {
  public static readonly Dictionary<string,Bitmap> Photos=new Dictionary<string,Bitmap>();
  public static void Load(){
   var assembly=Assembly.GetExecutingAssembly();
-  foreach(string name in new[]{"scene","cat","birds","dog","ocean","skin","gesture"}){
+  foreach(string name in new[]{"scene","cat","birds","dog","ocean","skin","gesture","coats"}){
    using(var file=assembly.GetManifestResourceStream(name+".png")){
     if(file==null)throw new InvalidDataException("Missing asset "+name);
     using(var original=new Bitmap(file))Photos[name]=new Bitmap(original);
@@ -590,7 +590,7 @@ sealed class Floating:Form{
   int before=play==null?Width:slot.w,height=play==null?Height:slot.w;slot.w=(int)Math.Round(before*ratio);Position();
   slot.x+=(before-Width)/2;slot.y+=height-Height;Position();if(Visible)Present(0);host.Dirty();host.SizeNote();
  }
- public void ActionAt(double x){if(school!=null)school.Feed(x);else host.Gesture(id,"pet",Point.Empty,false);host.ResumeAll();}
+ public void ActionAt(double x){if(school!=null)school.Feed(x);else host.Gesture(id,"feed",Point.Empty,false);host.ResumeAll();}
  public Bitmap Render(double dt){return RenderAt(dt,Width,Height);}
  internal Bitmap RenderAt(double dt,int Width,int Height){
   if(image==null||image.Width!=Width||image.Height!=Height){
@@ -711,7 +711,7 @@ sealed class Station:Form {
    int key=m.WParam.ToInt32()-200;
    if(key==8){Open(selected);return;}
    if(key>=5&&key<=7){
-    Gesture(activePet,key==5?"feed":key==6?"palm":"pet",Control.MousePosition,true);return;
+    Gesture(activePet,key==5?"feed":key==6?"palm":"home",Control.MousePosition,true);return;
    }
   }
   base.WndProc(ref m);
@@ -768,7 +768,7 @@ sealed class Station:Form {
   }
   menu.Opening+=delegate{for(int i=0;i<6;i++)((ToolStripMenuItem)menu.Items[i+3]).Checked=pets[i].slot.show;};
   menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出桌宠",null,delegate{Quit();});
-  tray=new NotifyIcon{Icon=SystemIcons.Application,Text="RoseShoal 4 · 双击打开控制台",Visible=true,ContextMenuStrip=menu};
+  tray=new NotifyIcon{Icon=SystemIcons.Application,Text="RoseShoal 5 · 双击打开控制台",Visible=true,ContextMenuStrip=menu};
   tray.DoubleClick+=delegate{Open(selected);};
  }
  static Label Txt(Control parent,string text,int x,int y,int w,int h,float size,bool bold=false){
@@ -819,7 +819,7 @@ sealed class Station:Form {
   Btn(body,"＋",184,56,40,delegate{pet.ResizeBy(1.12);});
   Btn(body,"移到中央",267,56,108,delegate{Rectangle r=Screen.FromControl(this).WorkingArea;
     if(pet.play!=null)slot.perch=0;slot.x=r.Left+(r.Width-slot.w)/2;slot.y=r.Top+(r.Height-(pet.play!=null?slot.w:pet.Height))/2;pet.Position();Dirty();Hide();});
-  Btn(body,i<2?"投喂":"摸摸头",385,56,115,delegate{if(i>=2){Gesture(i,"pet",Point.Empty,true);return;}pet.ActionAt(846);if(!slot.show){slot.show=true;SyncWindow(i);SelectTab(i);Dirty();}},true);
+  Btn(body,i<2?"投喂":"打个盹",385,56,115,delegate{if(i>=2){Gesture(i,"sleep",Point.Empty,true);return;}pet.ActionAt(846);if(!slot.show){slot.show=true;SyncWindow(i);SelectTab(i);Dirty();}},true);
   if(i<2)TankControls(i);else{
    bool bird=i<=3;
    Txt(body,bird?"和文鸟一起玩":"陪伴",19,106,425,29,10,true);
@@ -832,11 +832,11 @@ sealed class Station:Form {
     Btn(body,"一字横杆",182,224,151,delegate{MoveToRail(i,1);},slot.perch==1);
     Btn(body,"自由摆放",345,224,155,delegate{MoveToRail(i,0);},slot.perch==0);
    }else{
-    Btn(body,"原地打个盹",19,206,151,delegate{Gesture(i,"sleep",Point.Empty,true);});
-    Txt(body,"呼唤后会靠近你，在身旁趴下休息。",182,204,322,37,9);
+
+    Txt(body,"丢出零食后，它会侧身走过去，低头吃完再回来。",19,204,480,37,9);
    }
    Txt(body,"快捷操作    ·    当前选中的伙伴",19,272,475,28,9,true);
-   Txt(body,"按住 Ctrl + Alt，再按 F5 随机投食，F6 在鼠标位置"+(bird?"伸手":"呼唤")+"，F7 摸头，F8 打开面板。按住 Ctrl + Alt 拖动可改变位置，滚轮可缩放。",19,300,465,86,9);
+   Txt(body,"按住 Ctrl + Alt，再按 F5 随机投食，F6 在鼠标位置"+(bird?"伸手":"呼唤")+"，F7 返回原位，F8 打开面板。按住 Ctrl + Alt 拖动可改变位置，滚轮可缩放。",19,300,465,86,9);
   }
   body.ResumeLayout(true);
  }
@@ -940,12 +940,14 @@ sealed class Station:Form {
    DemoPlace(1,r,40,23,1200,0);
   }else if(n==2){
    DemoPlace(2,r,64,396,295,2);DemoPlace(3,r,380,396,295,1);
+  }else if(n==3){
+   DemoPlace(4,r,155,215,329,0);
   }else{
-   DemoPlace(4,r,21,203,422,0);DemoPlace(5,r,795,203,422,0);
+   DemoPlace(5,r,793,215,329,0);
   }
  }
  public void Record(){
-  const int fps=30,total=26*fps;
+  const int fps=30,total=36*fps;
   Ui();var controller=Handle;
   for(int tab=0;tab<6;tab++)SelectTab(tab);
   var area=Screen.PrimaryScreen.WorkingArea;
@@ -970,7 +972,7 @@ sealed class Station:Form {
    if(!pets[1].Visible||!pets[0].Visible)throw new InvalidOperationException("Independent windows");
    File.AppendAllText(Disk.PathFor("check.txt"),"6 tabs, 6 layered windows, input styles, hide/show OK\r\n");
    int frames=0,draws=0,cue=0,birdFrames=0,flightFrames=0;double prev=0;
-   double[] cues={.5,2.45,3.25,7.1,7.68,9.60,13.18,15.44,17.95,19.85,20.45,21.36,23.56,24.41};
+   double[] cues={.5,2.45,3.25,7.2,7.85,9.74,14.54,17.0,17.56,26.5,27.06};
    using(var recorder=new AviWriter(stage,width,height,fps)){
     var clock=Stopwatch.StartNew();
     while(frames<total){
@@ -986,20 +988,17 @@ sealed class Station:Form {
        case 3:Shot(2,r);break;
        case 4:pets[2].play.PreviewTarget=new Point(r.Left+width*23/100,r.Top+height*79/100);Gesture(2,"feed",Point.Empty,false);break;
        case 5:pets[3].play.PreviewTarget=new Point(r.Left+width*65/100,r.Top+height*73/100);Gesture(3,"palm",Point.Empty,false);break;
-       case 6:Gesture(3,"pet",Point.Empty,false);break;
-       case 7:Gesture(3,"home",Point.Empty,false);break;
-       case 8:Gesture(2,"pet",Point.Empty,false);break;
-       case 9:Shot(3,r);break;
-       case 10:Gesture(4,"pet",Point.Empty,false);break;
-       case 11:pets[5].play.PreviewTarget=new Point(r.Left+width*58/100,r.Top+height*84/100);Gesture(5,"feed",Point.Empty,false);break;
-       case 12:Gesture(4,"sleep",Point.Empty,false);break;
-       case 13:Gesture(5,"pet",Point.Empty,false);break;
+       case 6:Gesture(3,"home",Point.Empty,false);break;
+       case 7:Shot(3,r);break;
+       case 8:pets[4].play.PreviewTarget=new Point(r.Left+width*72/100,r.Top+height*74/100);Gesture(4,"feed",Point.Empty,false);break;
+       case 9:Shot(4,r);break;
+       case 10:pets[5].play.PreviewTarget=new Point(r.Left+width*28/100,r.Top+height*74/100);Gesture(5,"feed",Point.Empty,false);break;
       }
      }
      if(now-prev>1.5)throw new InvalidOperationException("Capture stalled");
      double dt=Math.Min(.14,now-prev);prev=now;
      RefreshPets(dt,true);
-     if(cue>=4&&cue<10){
+     if(cue>=4&&cue<8){
       birdFrames++;if(pets[2].play.Moving||pets[3].play.Moving)flightFrames++;
      }
      using(var g=Graphics.FromImage(frame)){
@@ -1021,10 +1020,14 @@ sealed class Station:Form {
    backdrop.Close();
    AviWriter.Check(stage,total);
    if(draws<200||cue!=cues.Length||flightFrames<50||pets[2].play.Arrivals<2||pets[2].play.Bites!=1||pets[2].play.SeedContacts<4||
-    pets[3].play.Arrivals<2||pets[3].play.Sleeps!=1||pets[3].play.Touches==0||pets[4].play.Sleeps==0||
-    pets[4].play.Touches==0||pets[5].play.Bites==0)throw new InvalidDataException("Demo cues incomplete");
+    pets[3].play.Arrivals<2||pets[3].play.Sleeps!=1)throw new InvalidDataException("Bird cues incomplete");
+   for(int id=4;id<=5;id++){
+    var play=pets[id].play;
+    File.AppendAllText(Disk.PathFor("check.txt"),(id==4?"Calico":"Corgi")+" 3D mesh triangles "+play.Triangles+", paw events "+play.PawSteps+", morsels "+play.MealCount+", arrivals "+play.Arrivals+"\r\n");
+    if(play.Triangles<2800||play.Arrivals<2||play.PawSteps<12||play.MealCount!=3)throw new InvalidDataException("Incomplete gait or meal");
+   }
    File.Move(stage,movie);
-   File.AppendAllText(Disk.PathFor("check.txt"),"Perches, seed, palm, rest, head strokes and return OK. Seed contacts "+pets[2].play.SeedContacts+". Bird scene updates "+birdFrames+", flight sequence updates "+flightFrames+"\r\nLive updates "+draws+", frames "+frames+", "+width+" x "+height+", 26 s. AVI readback OK\r\n");
+   File.AppendAllText(Disk.PathFor("check.txt"),"Perches, seed, palm, rest and return OK. Seed contacts "+pets[2].play.SeedContacts+". Bird scene updates "+birdFrames+", flight sequence updates "+flightFrames+"\r\nLive updates "+draws+", frames "+frames+", "+width+" x "+height+", 36 s. AVI readback OK\r\n");
    using(var receipt=new Bitmap(800,510))
    using(var g=Graphics.FromImage(receipt))
    using(var font=new Font("Consolas",12f)){
@@ -1097,7 +1100,7 @@ static class EntryPoint {
   try{
    SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-   if(checking)File.WriteAllText(Disk.PathFor("check.txt"),"RoseShoal 4\r\n");
+   if(checking)File.WriteAllText(Disk.PathFor("check.txt"),"RoseShoal 5\r\n");
    bool first;
    using(var gate=new System.Threading.Mutex(true,checking?"Local\\RoseShoal3Test":"Local\\RoseShoal3Running",out first)){
     if(!first){if(!checking)MessageBox.Show("桌宠已运行，可双击托盘图标或按 Ctrl + Alt + F8 打开。");return checking?1:0;}

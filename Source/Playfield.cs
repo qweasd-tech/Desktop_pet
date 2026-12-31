@@ -71,18 +71,25 @@ sealed class Playfield : IDisposable {
  readonly Floating owner;
  readonly Companion pose;
  readonly JavaFlight wings;
+ readonly Quadruped animal3;
+ double heading=Math.PI*.5,fromAngle,turnTime,walkPhase,gait,bow,chew,settle,settleAngle;
+ bool walking,meal,settling;
+ int eaten;
+ public int PawSteps {get{return bird?0:animal3.Steps;}}
+ public int MealCount {get{return bird?0:animal3.Meals;}}
+ public int Triangles {get{return bird?0:animal3.TriangleCount;}}
  readonly bool bird,gray,dog;
  readonly Random dice=new Random(Guid.NewGuid().GetHashCode());
- readonly Prop rail=new Prop(),gift=new Prop(),finger=new Prop(),palm=new Prop();
+ readonly Prop rail=new Prop(),gift=new Prop(),palm=new Prop();
  Rectangle stage,railArea;
  bool entered,travel,right,mirror,onHand,hasPalm,sitting;
  float cx,foot,size,startX,startY,startSize,tx,ty,destSize,handX,handY,handSize,foodX,foodY;
- int perchStyle,cachedRail=-1,grainCount=-1,handWidth,strokeWidth;
- double clock,start,duration,landed,brush=-10,handAt,handAway=-1,stride;
+ int perchStyle,cachedRail=-1,grainCount=-1,handWidth;
+ double clock,start,duration,landed,handAt,handAway=-1;
  string mode="home",pending;
  Point screenPoint;
  public Point DrawAt;
- public int Arrivals,Bites,Touches,Sleeps;
+ public int Arrivals,Bites ,Sleeps;
  public int SeedContacts {get{return pose.GrainsTaken;}}
  public bool Moving {get{return travel;}}
  public bool OnPalm {get{return onHand;}}
@@ -92,7 +99,7 @@ sealed class Playfield : IDisposable {
  int Scale {get{return owner.slot.w;}}
  public Playfield(Floating pet,Companion companion){
   owner=pet;pose=companion;bird=owner.id<4;gray=owner.id==3;dog=owner.id==5;
-  if(bird)wings=new JavaFlight(gray,Media.Photos["birds"]);
+  if(bird)wings=new JavaFlight(gray,Media.Photos["birds"]);else animal3=new Quadruped(dog);
  }
  static double Bound(double x,double a,double b){return Math.Max(a,Math.Min(Math.Max(a,b),x));}
  static double Smooth(double x){x=Bound(x,0,1);return x*x*(3-2*x);}
@@ -120,9 +127,9 @@ sealed class Playfield : IDisposable {
  }
  public void Reset(){
   entered=false;travel=false;onHand=false;sitting=false;pending=null;hasPalm=false;
-  brush=-10;handAway=-1;mode="home";mirror=false;cachedRail=-1;HideProps();
+  walking=meal=settling=false;heading=Math.PI*.5;gait=bow=chew=0;handAway=-1;mode="home";mirror=false;cachedRail=-1;HideProps();
  }
- public void HideProps(){rail.Off();gift.Off();palm.Off();finger.Off();}
+ public void HideProps(){rail.Off();gift.Off();palm.Off();}
  void Begin(){
   RefreshArea();Home(out cx,out foot,out size);entered=true;mode="home";
   pose.Cue(perchStyle>0?"perch":"idle");landed=clock;
@@ -169,12 +176,8 @@ sealed class Playfield : IDisposable {
  }
  public void Command(string action,Point cursor){
   if(!entered)Begin();
-  if(action=="pet"){
-   if(travel){pending=action;return;}
-   brush=clock;Touches++;pose.Cue("pet");return;
-  }
   if(action=="wake"){action="home";}
-  if(travel){pending=action;screenPoint=cursor;return;}
+  if(travel||settling||meal){pending=action;screenPoint=cursor;return;}
   RefreshArea();
   if(action=="sleep"){if(mode=="feed"){mode="nap";gift.Off();}sitting=true;pose.Cue("rest");Sleeps++;return;}
   bool goHome=action=="home";
@@ -184,7 +187,7 @@ sealed class Playfield : IDisposable {
     pose.Cue(perchStyle>0?"perch":"idle");return;
    }
   }
-  brush=-10;finger.Off();gift.Off();sitting=false;
+  gift.Off();sitting=false;
   if(onHand){onHand=false;handAway=clock+.54;}
   if(goHome){Home(out tx,out ty,out destSize);}
   else{
@@ -202,7 +205,8 @@ sealed class Playfield : IDisposable {
     }
    }else{
     for(int attempt=0;attempt<12;attempt++){
-     tx=(float)(stage.Left+s*.65+dice.NextDouble()*(stage.Width-1.3*s));
+     float pad=bird?.65f:.875f;
+     tx=(float)(stage.Left+s*pad+dice.NextDouble()*(stage.Width-2*pad*s));
      ty=bird?(float)(stage.Top+s*1.24+dice.NextDouble()*(stage.Height-1.47*s)):foot;
      if(Math.Abs(tx-cx)>stage.Width*.25)break;
     }
@@ -214,54 +218,39 @@ sealed class Playfield : IDisposable {
   startX=cx;startY=foot;startSize=size;start=clock;mode=action;travel=true;
   double distance=Math.Sqrt((tx-cx)*(tx-cx)+(ty-foot)*(ty-foot));
   duration=bird?Bound(.63+distance/Math.Max(490,stage.Width*.84),.73,2.1):Bound(.64+distance/Math.Max(260,Scale*2.35),.65,3.8);
-  stride=Math.Max(2,Math.Round(duration*(dog?3.32:2.83)));
+  if(!bird){
+   fromAngle=heading;turnTime=Math.Max(.24,.32+Math.Abs((right?Math.PI:0)-heading)*.143);
+   walking=true;settling=false;walkPhase=gait=chew=bow=0;eaten=0;
+   animal3.NewWalk();
+   duration=Math.Max(.55,distance/Math.Max(60,(dog?.89:.84)*.5*(startSize+destSize))+.19);
+  }
   if(action=="feed"){
-   foodX=tx+(bird?(right?1:-1)*destSize*.188f:0);
-   foodY=ty-(bird?.008f:.038f)*destSize;grainCount=-1;
+   foodX=tx+(right?1:-1)*destSize*(bird?.188f:(float)animal3.JawOffset);
+   foodY=ty-(bird?.008f:.022f)*destSize;grainCount=-1;
   }
-  if(bird)pose.Cue("side");else pose.Cue("walk");
+  if(bird)pose.Cue("side");else pose.Cue("idle");
  }
- void HandArt(Prop prop,int width,bool open,bool reverse){
-  int height=I(width/3.0);
-  prop.Make(width,height,delegate(Graphics g){
-   if(reverse){g.TranslateTransform(width,0);g.ScaleTransform(-1,1);}
-   var atlas=Media.Photos["gesture"];
-   g.DrawImage(atlas,new Rectangle(0,0,width,height),0,open?0:atlas.Height/2,atlas.Width,atlas.Height/2,GraphicsUnit.Pixel);
-  });
-  prop.FeatherSleeve(reverse);
- }
- void Hands(){
-  if(hasPalm){
-   int w=I(handSize*1.58);
-   if(w!=handWidth){handWidth=w;HandArt(palm,w,true,false);}
-   double fade=Smooth((clock-handAt)/.39)*(handAway<0?1:1-Smooth((clock-handAway)/.52));
-   palm.Place(owner,I(handX-w*.407+w*.22*(1-fade)),I(handY-w*.165+w*.06*(1-fade)),fade,true);
-   if(handAway>=0&&clock>handAway+.53){hasPalm=false;palm.Off();}
+ void Palm(){
+  if(!hasPalm)return;
+  int w=I(handSize*1.58);
+  if(w!=handWidth){
+   handWidth=w;
+   palm.Make(w,I(w/3.0),delegate(Graphics g){
+    var atlas=Media.Photos["gesture"];
+    g.DrawImage(atlas,new Rectangle(0,0,w,I(w/3.0)),0,0,atlas.Width,atlas.Height/2,GraphicsUnit.Pixel);
+   });
+   palm.FeatherSleeve(false);
   }
-  double elapsed=clock-brush;
-  if(elapsed>2.18||travel){
-   finger.Off();
-   if(!travel&&brush>0&&elapsed>2.18){
-    brush=-10;
-    pose.Cue(sitting?"rest":perchStyle!=0&&mode=="home"?"perch":"idle");
-   }
-   return;
-  }
-  bool flip=(cx>stage.Right-size*.99);
-  int ww=I(size*(bird?1.31:.92));
-  if((flip?-ww:ww)!=strokeWidth){strokeWidth=flip?-ww:ww;HandArt(finger,ww,false,flip);}
-  double a=Smooth(elapsed/.42)*(1-Smooth((elapsed-1.73)/.45)),wave=Math.Sin(7.5*(elapsed-.35));
-  double px=cx+size*((bird?0:dog?-.036:.01)+.069*wave)+(flip?-1:1)*(1-a)*ww*.17;
-  double py=foot-size*(bird?.646:dog?.659:.714)+.020*size*Math.Cos(elapsed*7.5)-size*.21*(1-a);
-  finger.Place(owner,I(px-ww*(flip?.935:.065)),I(py-ww*.296),a,false);
+  double fade=Smooth((clock-handAt)/.39)*(handAway<0?1:1-Smooth((clock-handAway)/.52));
+  palm.Place(owner,I(handX-w*.407+w*.22*(1-fade)),I(handY-w*.165+w*.06*(1-fade)),fade,true);
+  if(handAway>=0&&clock>handAway+.53){hasPalm=false;palm.Off();}
  }
- void Seeds(){
+  void Seeds(){
   if(mode!="feed"){gift.Off();return;}
-  double after=travel?-10:clock-landed;
   int n=travel?0:pose.GrainsTaken;
-  int count=bird?(n==0?7:n==1?5:n==2?3:n==3?2:0):(after<.8?3:after<1.2?2:after<1.65?1:0);
+  int count=bird?(n==0?7:n==1?5:n==2?3:n==3?2:0):3-eaten;
   if(count==0){gift.Off();return;}
-  int width=Math.Max(27,I(destSize*(bird?.28:.21))),h=width;
+  int width=Math.Max(27,I(destSize*(bird?.28:.145))),h=width;
   if(count!=grainCount){
    grainCount=count;
    gift.Make(width,h,delegate(Graphics g){
@@ -289,6 +278,13 @@ sealed class Playfield : IDisposable {
  }
  void Land(){
   travel=false;cx=tx;foot=ty;size=destSize;landed=clock;Arrivals++;
+  if(!bird){
+   gait=0;walking=false;
+   if(mode=="feed"){Bites++;meal=true;return;}
+   settling=true;settle=clock;settleAngle=heading;
+   sitting=mode=="palm";if(sitting)Sleeps++;
+   pose.Cue("idle");return;
+  }
   if(mode=="feed"){Bites++;pose.Cue("eat");}
   else if(mode=="palm"){
    onHand=bird;sitting=true;Sleeps++;pose.Cue("rest");
@@ -296,13 +292,32 @@ sealed class Playfield : IDisposable {
  }
  public void Advance(double dt){
   if(!entered)Begin();clock+=Math.Max(0,dt);
-  if(!travel&&pending!=null){
+  if(!bird){
+   if(meal){
+    double age=clock-landed;
+    double cycle=2*Math.PI*(age-.69)/.44;
+    chew=Smooth((age-.48)/.19)*Smooth((1.88-age)/.22)*Math.Cos(cycle);
+    bow=Smooth((age-.08)/.52)*Smooth((2.34-age)/.59);
+    int count=age<.69?0:age<1.13?1:age<1.57?2:3;
+    if(count>eaten){animal3.Meals+=count-eaten;eaten=count;}
+    if(age>2.45){meal=false;chew=bow=0;if(pending==null)Command("home",Point.Empty);}
+   }
+   if(settling){
+    double end=clock-settle;heading=Lerp(settleAngle,Math.PI/2,Smooth(end/.47));
+    if(end>.60){settling=false;heading=Math.PI*.5;pose.Cue(sitting?"rest":"idle");}
+   }
+  }
+  if(!travel&&!settling&&!meal&&pending!=null){
    string next=pending;pending=null;Command(next,screenPoint);
   }
-  if(!travel&&mode=="feed"&&clock-landed>(bird?3.34:2.47)&&clock-brush>2.18)Command("home",Point.Empty);
+  if(bird&&!travel&&mode=="feed"&&clock-landed>3.34)Command("home",Point.Empty);
   if(travel){
-   double q=clock-start-(bird?.40:.26),f=Bound(q/duration,0,1);
+   double q=clock-start-(bird?.40:turnTime),f=Bound(q/duration,0,1);
    double u=Smooth(f),an=Math.Sin(Math.PI*f);
+   if(!bird){
+    double ramp=Math.Min(.3,.19/duration);
+    u=(f<ramp?f*f/(2*ramp):f>1-ramp?1-ramp-(1-f)*(1-f)/(2*ramp):f-.5*ramp)/(1-ramp);
+   }
    cx=Lerp(startX,tx,u);size=Lerp(startSize,destSize,u);
    foot=Lerp(startY,ty,u);
    if(bird){
@@ -311,28 +326,33 @@ sealed class Playfield : IDisposable {
     foot-=(float)(Math.Min(clearance,rise)*Math.Pow(an,1.36));
     if(q>-.27)mirror=right==gray;
    }else{
-    double step=Math.Sin(Math.PI*stride*f);
-    foot-=(float)(size*.061*step*step*an);
-    cx+=(float)(size*.018*an*Math.Sin(2*Math.PI*stride*f));
+    heading=Lerp(fromAngle,right?Math.PI:0,Smooth((clock-start-.08)/(turnTime-.08)));
+    double distance=Math.Sqrt((tx-startX)*(tx-startX)+(ty-startY)*(ty-startY));
+    walkPhase=u*distance/(animal3.GaitLength*.5*(startSize+destSize));
+    gait=Smooth(q/.125)*Smooth((duration-q)/.155);
+    if(q<0)gait=.42*Math.Sin(Math.PI*Smooth((q+turnTime)/turnTime));
    }
    if(f>=1)Land();
   }
   if(!travel&&mode=="home"&&perchStyle>0){cx=RailX;foot=RailY;size=FarSize;}
-  DrawRail();Hands();Seeds();
+  DrawRail();Palm();Seeds();
  }
  public Bitmap Paint(Bitmap output,double dt){
   Advance(dt);
   double q=clock-start-.4;
   bool flying=bird&&travel&&q>=0;
-  int w=flying?I(size*1.76):I(size),h=flying?I(size*1.67):w;
+  bool quadruped=!bird&&(walking||meal||settling);
+  int w=quadruped?I(size*2.16):flying?I(size*1.76):I(size),h=quadruped?I(size*1.25):flying?I(size*1.67):w;
   w=Math.Max(1,w);h=Math.Max(1,h);
   if(output==null||output.Width!=w||output.Height!=h){
    if(output!=null)output.Dispose();output=new Bitmap(w,h,PixelFormat.Format32bppPArgb);
   }
-  DrawAt=new Point(I(cx-w*.5),I(foot-(flying?size*1.30:w*(bird?.949:.969))));
+  DrawAt=new Point(I(cx-w*.5),I(foot-(quadruped?size*1.14:flying?size*1.30:w*(bird?.949:.969))));
   using(var g=Graphics.FromImage(output)){
    g.Clear(Color.Transparent);
-   if(flying){
+   if(quadruped){
+    animal3.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,clock,walkPhase,gait,heading,bow,chew);
+   }else if(flying){
     double f=Bound(q/duration,0,1);
     double power=Smooth(q/.20)*Smooth((duration-q)/.215);
     double pitch=.29*(2*f-1)+.38*(startY-ty)/(Math.Abs(tx-startX)+size);
@@ -347,7 +367,7 @@ sealed class Playfield : IDisposable {
  public void Composite(Graphics g,Point origin,Bitmap frame){
   rail.Composite(g,origin);palm.Composite(g,origin);
   g.DrawImageUnscaled(frame,DrawAt.X-origin.X,DrawAt.Y-origin.Y);
-  gift.Composite(g,origin);finger.Composite(g,origin);
+  gift.Composite(g,origin);
  }
- public void Dispose(){rail.Dispose();gift.Dispose();finger.Dispose();palm.Dispose();if(wings!=null)wings.Dispose();}
+ public void Dispose(){rail.Dispose();gift.Dispose();palm.Dispose();if(wings!=null)wings.Dispose();if(animal3!=null)animal3.Dispose();}
 }

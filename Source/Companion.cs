@@ -27,7 +27,7 @@ sealed class Companion : IDisposable {
     string mode="idle";
     public int GrainsTaken {get;private set;}
     bool contacted;
-    double modeTime,restWeight,walkWeight,petWeight,chewWeight;
+    double modeTime,restWeight,walkWeight,chewWeight;
     const int Count=14, Step=10;
     readonly double[][] bind=new double[6][];
     readonly double[] xj=new double[Count], yj=new double[Count];
@@ -131,18 +131,17 @@ sealed class Companion : IDisposable {
         plan.Enqueue(new Beat{pose=pose,span=span,hold=hold,hop=hop,end=target});
     }
     public void Cue(string cue){
-        if(cue!="side"&&cue!="perch"&&cue!="walk"&&cue!="rest"&&cue!="eat"&&cue!="pet"&&cue!="idle")return;
-        if(mode==cue&&cue!="pet"&&cue!="eat")return;
+        if(cue!="side"&&cue!="perch"&&cue!="walk"&&cue!="rest"&&cue!="eat"&&cue!="idle")return;
+        if(mode==cue&&cue!="eat")return;
         mode=cue;modeTime=0;
         if(cue=="eat")GrainsTaken=0;
-        if(cue=="pet"||cue=="eat")excited=2.8;
+        if(cue=="eat")excited=2.8;
         plan.Clear();
         // Keep the fraction already played. Complete the current gesture
         // before changing direction, discarding only its remaining hold.
         act.hold=0;
         if(elapsed>act.span)elapsed=act.span;
     }
-    public void React(){Cue("pet");}
     void Plan(){
         if(mode=="side"&&bird){Add(2,.20,10);return;}
         if(mode=="perch"&&bird){
@@ -169,12 +168,6 @@ sealed class Companion : IDisposable {
             return;
         }
         if(mode=="walk"){Add(bird?2:0,.22,10);return;}
-        if(mode=="pet"){
-            if(bird&&old>1)Add(0,.23,.05);
-            Add(bird?4:3,.24,1.06);Add(0,.3,.10);
-            Add(bird?1:2,.37,.50);Add(0,.34,.23);
-            return;
-        }
         if(bird&&old!=0)Add(0,.33,.22);
         int pick;
         do{pick=rng.Next(8);}while(pick==last);
@@ -255,7 +248,7 @@ sealed class Companion : IDisposable {
         double stride=t*(dog?16:14), sway=Math.Sin(stride)*walkWeight;
         double lower=restWeight*(bird?39:0);
         double chew=chewWeight*(20+11*Math.Sin(t*12));
-        double throb=petWeight*Math.Sin(t*5.8);
+        double throb=0;
         double yaw=.037*Math.Sin(t*1.94)+.022*Math.Sin(t*3.5)+.076*throb;
         double pitch=.022*Math.Sin(2.67*t)+.084*throb+.035*sway;
         double roll=.025*Math.Sin(1.28*t)+.045*throb+.030*sway;
@@ -423,7 +416,6 @@ sealed class Companion : IDisposable {
         if(width<1||height<1)return;
         dt=Math.Max(0,Math.Min(.18,dt));elapsed+=dt;t+=dt;modeTime+=dt;
         excited=Math.Max(0,excited-dt);
-        if(mode=="pet"&&modeTime>2.2)mode="idle";
         while(elapsed>=act.span+act.hold){elapsed-=act.span+act.hold;Next();}
         double f=Clamp(elapsed/act.span),u=Ease(f);
         double chase=1-Math.Exp(-dt*12);
@@ -432,7 +424,6 @@ sealed class Companion : IDisposable {
             contacted=true;GrainsTaken++;
         }
         restWeight+=((mode=="rest"&&p==4&&bird?1:0)-restWeight)*(1-Math.Exp(-dt*5));
-        petWeight+=((mode=="pet"?1:0)-petWeight)*chase;
         walkWeight+=((mode=="walk"&&!bird?1:0)-walkWeight)*chase;
         chewWeight+=((mode=="eat"&&!bird?1:0)-chewWeight)*chase;
         shift=Mix(origin,act.end,u);

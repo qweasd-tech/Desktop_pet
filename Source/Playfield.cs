@@ -90,7 +90,7 @@ sealed class Playfield : IDisposable {
  float cx,foot,size,startX,startY,startSize,tx,ty,destSize,handX,handY,handSize,foodX,foodY;
  int perchStyle,cachedRail=-1,grainCount=-1,handWidth;
  double clock,start,duration,landed,handAt,handAway=-1;
- bool hop,waking,palmDirection;
+ bool hop,waking,palmDirection,afterPeck,previousRight;
  public int RestFrames{get{return bird?wings.RestFrames:0;}}
  public int PalmLeaks{get{return bird?wings.PalmLeaks:0;}}
  public double WingReach{get{return bird?wings.WingReach:0;}}
@@ -203,8 +203,10 @@ sealed class Playfield : IDisposable {
    }
   }
   gift.Off();sitting=false;
+  afterPeck=bird&&mode=="feed"&&clock-landed>3.2;
+  previousRight=right;
   waking=onHand;
-  if(onHand){onHand=false;handAway=clock+.77;}
+  if(onHand){onHand=false;handAway=clock+.90;}
   if(goHome){Home(out tx,out ty,out destSize);}
   else{
    bool call=action=="palm";
@@ -335,7 +337,7 @@ sealed class Playfield : IDisposable {
   }
   if(bird&&!travel&&mode=="feed"&&clock-landed>3.34)Command("home",Point.Empty);
   if(travel){
-   double q=clock-start-(bird?(waking?.73:.40):turnTime),f=Bound(q/duration,0,1);
+   double q=clock-start-(bird?(waking?.86:afterPeck?.505:.40):turnTime),f=Bound(q/duration,0,1);
    double u=Smooth(f),an=Math.Sin(Math.PI*f);
    if(bird){
     // Short push-off, a longer crossing and a steeper final brake.
@@ -374,7 +376,7 @@ sealed class Playfield : IDisposable {
  }
  public Bitmap Paint(Bitmap output,double dt){
   Advance(dt);
-  double q=clock-start-(waking?.73:.40);
+  double q=clock-start-(waking?.86:afterPeck?.505:.40);
   bool palmPose=bird&&(onHand||(waking&&clock-start<.375));
   bool flying=bird&&travel&&q>-.135;
   bool quadruped=!bird&&(walking||meal||settling||!sitting);
@@ -392,6 +394,10 @@ sealed class Playfield : IDisposable {
     animal3.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,clock,walkPhase,gait,heading,bow,chew,1);
    }else if(palmPose){
     wings.Rest(g,cx-DrawAt.X,foot-DrawAt.Y,size,palmDirection,clock,clock-landed,waking?clock-start:0);
+   }else if(afterPeck&&travel&&!flying){
+    pose.Pivot(g,w,h,(clock-start)/.37,right==gray,right!=previousRight);
+   }else if(waking&&bird&&!flying){
+    pose.Pivot(g,w,h,(clock-start-.375)/.35,right==gray,right!=palmDirection);
    }else if(flying){
     double slope=.45*Math.Atan2(startY-ty,Math.Abs(tx-startX)+size*.78);
     wings.Paint(g,cx-DrawAt.X,foot-DrawAt.Y,size,right,clock,q,duration,slope,down,climb,hop);

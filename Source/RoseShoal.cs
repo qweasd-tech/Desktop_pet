@@ -995,7 +995,7 @@ sealed class Station:Form {
        case 10:pets[5].play.PreviewTarget=new Point(r.Left+width*315/1000,r.Top+height*74/100);Gesture(5,"feed",Point.Empty,false);break;
       }
      }
-     if(now-prev>1.5)throw new InvalidOperationException("Capture stalled");
+     if(now-prev>1.5)throw new InvalidOperationException("Capture stalled at frame "+frames+", gap "+(now-prev).ToString("F3")+"s");
      double dt=Math.Min(.14,now-prev);prev=now;
      RefreshPets(dt,true);
      if(cue>=4&&cue<8){

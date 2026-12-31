@@ -412,6 +412,22 @@ sealed class Companion : IDisposable {
             UV[] tmp=prev0;prev0=curr0;curr0=tmp;tmp=prev1;prev1=curr1;curr1=tmp;
         }
     }
+    // Palm departure includes a small pivot on both feet. Reverse the
+    // profile only at the symmetric, front-facing pose between the steps.
+    public void Pivot(Graphics g,int width,int height,double amount,bool mirrorRight,bool reverse){
+        double phase=Clamp(amount);
+        bool leaving=phase>=.5;
+        double v=reverse?(leaving?2*phase-1:2*phase):1;
+        int a=reverse&&leaving?0:2,b=reverse&&!leaving?0:2;
+        old=a;shift=origin=0;mode="side";plan.Clear();
+        act=new Beat{pose=b,span=1,hold=1,end=0};elapsed=v;
+        var state=g.Save();
+        if(reverse)g.TranslateTransform(0,(float)(height*-.037*Math.Sin(Math.PI*phase)));
+        if(mirrorRight^(reverse&&!leaving)){g.TranslateTransform(width,0);g.ScaleTransform(-1,1);}
+        Paint(g,width,height,0);
+        g.Restore(state);
+        old=2;act=new Beat{pose=2,span=.04,hold=10};elapsed=0;
+    }
     public void Paint(Graphics g,int width,int height,double dt){
         if(width<1||height<1)return;
         dt=Math.Max(0,Math.Min(.18,dt));elapsed+=dt;t+=dt;modeTime+=dt;

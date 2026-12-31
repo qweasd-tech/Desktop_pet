@@ -290,7 +290,7 @@ sealed class Quadruped : IDisposable {
  // position even while the animal is starting up or braking.
  double Anchor(double begin,double hold){
   if(begin<=0)return 0;
-  if(begin+hold>=walkEnd)return walkEnd;
+  if(begin+hold+.118>=walkEnd)return walkEnd;
   return begin+.5*hold;
  }
  void Step(int i,double stride,double strength,double lean,double turn){
@@ -307,7 +307,10 @@ sealed class Quadruped : IDisposable {
   double lift=(fore?(dog?32:49):(dog?36:45))*swing*(1.17-.32*v);
   double step=k*(stride-dst);
   if(stride>=walkEnd-.000001||stride<.000001)step=lift=0;
-  if(u>hold&&v>0&&v<1)lift*=Math.Min(1,(plant-release)*4);
+  if(u>hold&&v>0&&v<1){
+   double active=Math.Min(1,(plant-release)*4)*Math.Min(1,(end-start)*3);
+   lift*=active;swing*=active;
+  }
   double sx=JointX(i,0),sy=JointY(i,0),kx=JointX(i,1),ky=JointY(i,1),ax=JointX(i,2),ay=JointY(i,2);
   double px=JointX(i,3),py=JointY(i,3);
   Bone root=bones[fore?Chest:Hip];
@@ -493,7 +496,7 @@ sealed class Quadruped : IDisposable {
   }
  }
  public void Paint(Graphics g,double x,double y,double size,double t,double stride,double amount,double angle,double lean,double chew,double opacity){
-  int width=(int)Clamp(Math.Ceiling(size*2.12*1.62),280,960);
+  int width=(int)Clamp(Math.Ceiling(size*2.12*1.36),260,868);
   if(w!=width){
    w=width;h=(int)(width*.56);
    pixels=new int[w*h];depth=new float[w*h];

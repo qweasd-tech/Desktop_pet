@@ -319,7 +319,7 @@ internal sealed class JavaFlight : IDisposable {
         for(int i=0;i<rgba.Length;i++)if(landing[i]!=0||rgba[i]!=0)rgba[i]=Lerp(landing[i],rgba[i],f);
     }
     public void Rest(Graphics g,float cx,float foot,float size,bool right,double time,double age,double wake){
-        double rise=Ease((wake-.052)/.32);
+        double rise=Ease((wake-.096)/.278);
         loaf=Ease(age/.57)*(1-rise);
         double closed=Ease((age-.62)/.24)*(1-Ease(wake/.115));
         double bed=Ease((loaf-.63)/.35);

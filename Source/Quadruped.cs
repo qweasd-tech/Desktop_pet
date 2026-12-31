@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 // bind-to-world transforms, so neither gait nor skinning accumulates drift.
 sealed class Quadruped : IDisposable {
  const double Pi=Math.PI;
- const int N=32,Spine=0,Chest=1,Hip=2,Neck=3,Head=4,Ear=5,Leg=7,Tail=23;
+ const int N=32,Spine=0,Chest=1,Hip=2,Neck=3,Head=4,Ear=5,Leg=7,Tail=23,Jaw=32;
  const int W=1536,H=512;
  readonly bool dog;
  readonly double center,unit,ground,nx,ny;
@@ -38,7 +38,7 @@ sealed class Quadruped : IDisposable {
   public int a,b;
  }
  struct ScreenPoint {public double x,y,z,u,v,fu,fv,light,face;}
- readonly Bone[] bones=new Bone[Tail+9];
+ readonly Bone[] bones=new Bone[Jaw+1];
  readonly List<Vertex> points=new List<Vertex>();
  readonly List<int> triangles=new List<int>();
  Vertex[] mesh;int[] indices;ScreenPoint[] view;
@@ -178,7 +178,14 @@ sealed class Quadruped : IDisposable {
   }
  }
  void Cranium(double x,double top,double bottom,double radius){
+  int n=points.Count;
   Ring(x,(top+bottom)/2,0,0,(bottom-top)*.5,radius,Head,Head,0,1,1);
+  for(int i=n;i<points.Count;i++){
+   Vertex v=points[i];
+   v.b=Jaw;
+   v.mix=Ease(((dog?357:392)-v.x)/(dog?37:30))*Ease((v.y-(dog?186:149))/(dog?15:13));
+   points[i]=v;
+  }
  }
  void Skull(){
   Start();
@@ -369,6 +376,10 @@ sealed class Quadruped : IDisposable {
   double hy=Mix(ny,dog?357:392,lean)+neckLift+strength*(dog?14:35)-observe*9;
   double pitch=-(dog?.87:1.04)*lean-.14*liftOff-.047*strength+.021*strength*Math.Cos(2*beat)-.024*nibble+.021*Math.Sin(2.6*t)*observe;
   bones[Head].Set(nx,ny,hx,hy,pitch,sway);
+  // The skull follows the feeding target. Only the mandible rotates
+  // through the small open/contact cycle between successive bites.
+  double open=lean*lean*(1-nibble)*.5;
+  bones[Jaw].From(bones[Head],dog?350:391,dog?183:147,-open*(dog?.088:.117),0);
   gaze=.028*strength*Math.Sin(beat)+.057*Math.Sin(t*2.05)*observe;
   headYaw=-.176*Math.Sin(2*yaw)+gaze;
   frontWeight=Ease((Math.Sin(yaw+headYaw)-.48)/.51);
@@ -380,6 +391,31 @@ sealed class Quadruped : IDisposable {
    double roll=.021*Math.Sin(wave+.35)+(dog?.007:.006)*Math.Cos(beat*2-j*.27)*strength;
    if(j==0)roll+=dog?.09+.10*lean:.032+.125*lean;
    bones[Tail+j].From(bones[j==0?Hip:Tail+j-1],tailX[j],tailY[j],roll,iz);
+  }
+ }
+ struct GuideRing {
+  public double topX,topY,baseX,baseY;
+  public double Fraction(double py){return Clamp((py-topY)/Math.Max(1,baseY-topY),0,1);}
+  public double At(double py){return Mix(topX,baseX,Fraction(py));}
+ }
+ readonly GuideRing[] coatGuides=new GuideRing[9];
+ // The scapula slides under the fur. Find its current position in the
+ // trunk's texture field, then taper that influence down to the elbow.
+ void Shoulder(ref Vertex v,double x,double y){
+  double cover=Ease((368-v.y)/61);
+  if(cover<=0)return;
+  for(int i=1;i<coatGuides.Length;i++){
+   GuideRing left=coatGuides[i-1],right=coatGuides[i];
+   double l=left.At(y),r=right.At(y);
+   if(r<x&&i<coatGuides.Length-1)continue;
+   double q=Clamp((x-l)/Math.Max(1,r-l),0,1);
+   int n=N*(i-1),m=N*i;
+   double u0=mesh[n].x,u1=mesh[m].x;
+   double v0=Mix(mesh[n+N/2].y,mesh[n].y,left.Fraction(y));
+   double v1=Mix(mesh[m+N/2].y,mesh[m].y,right.Fraction(y));
+   v.u=Mix(v.u,Mix(u0,u1,q),cover);
+   v.v=Mix(v.v,Mix(v0,v1,q),cover);
+   break;
   }
  }
  void Transform(){
@@ -403,6 +439,11 @@ sealed class Quadruped : IDisposable {
     x+=ex*(Math.Cos(d)-1)+ez*Math.Sin(d);
     z+=ez*(Math.Cos(d)-1)-ex*Math.Sin(d);
    }
+   if(i<coatGuides.Length*N){
+    int n=i/N;
+    if(i%N==0){coatGuides[n].baseX=x;coatGuides[n].baseY=y;}
+    if(i%N==N/2){coatGuides[n].topX=x;coatGuides[n].topY=y;}
+   }else if(v.b>=Leg&&v.b<Leg+8)Shoulder(ref v,x,y);
    bool skull=v.face>0,tail=v.a>=Tail;
    double anatomicalZ=z;
    // Fold the hind limbs under the pelvis. Use a single posed mesh for
@@ -413,20 +454,22 @@ sealed class Quadruped : IDisposable {
      double axisY=Curve(tailY,8*u);
      double wave=8*Math.Sin(3.8*restTime-u*2);
      // The brush rests to the animal's right, curling round the haunch.
-     double curl=dog?u:Math.Sin(u*2.71);
+     double curl=dog?u:Math.Sin(u*2.37);
      double rad=(dog?69:51)*(1-.52*Ease((u-.7)/.3));
      z=Mix(z,(dog?264:142)*curl+v.z*.72+wave*u,sit);
-     y=Mix(y,-rad-14+(v.y-axisY)*.74+(v.x-Curve(tailX,8*u))*.32-61*(1-Ease(u/.32)),sit);
+     double rayX=v.x-Curve(tailX,8*u),rayY=v.y-axisY;
+     double section=Math.Sqrt(rayX*rayX+rayY*rayY)*(i%N>N/4&&i%N<3*N/4?-1:1);
+     y=Mix(y,-rad-12+section*(dog?.69:.84)-58*(1-Ease(u/.32)),sit);
      x=Mix(x,180-(dog?170:338)*Ease(u),sit);
     }else if(skull){
-     z*=1+sit*(dog?.125:.166);
+     z*=1+sit*(dog?.146:.213);
      y-=sit*(dog?7:11);
     }else{
      bool fore=v.a>=Leg&&v.a<Leg+8;
      double hind=fore?0:Ease((v.x-600)/218);
      double drop=Ease((-y-6)/174);
      y+=sit*hind*(dog?102:114)*drop;
-     z*=1+sit*(hind*(dog?.19:.32)+.045);
+     z*=1+sit*(hind*(dog?.19:.32)+.045+.077*Ease((313-v.y)/130));
      if(fore)z-=sit*Math.Sign(v.z)*(dog?8:33)*Ease((v.y-306)/141);
      x-=sit*hind*113;
     }
@@ -441,11 +484,12 @@ sealed class Quadruped : IDisposable {
     double faceScale=dog?.962:1.025;
     fu=Mix(fu,(dog?199:264)+faceScale*v.z,phase);
     fv=Mix(fv,(dog?136:117)+(v.y-(dog?133:111))*(dog?.877:1.018),phase);
+    if(dog)fv+=phase*Ease((v.y-181)/34)*19;
    }else if(!tail){
-    weight=Ease((turnSin-.54)/.44);
+    weight=Ease((turnSin-.55)/.42)*Mix(1,Ease((turnSin-.85)/.145),Ease((v.x-595)/142));
     fu=(dog?199:264)+Mix(anatomicalZ,z,sit)*.94;
-    fv=Clamp(ground+y-(dog?13:9),dog?228:187,dog?486:491);
-    if(v.a<Leg&&v.x<510)fv=Math.Max(fv,dog?227:189);
+    fv=Clamp(ground+y-(dog?13:9),dog?242:187,dog?486:491);
+    if(v.a<Leg&&v.x<510)fv=Math.Max(fv,dog?243:189);
    }
    light=Mix(light,1-.00014*Math.Max(0,-depthZ),weight*.94);
    double k=screenScale*(1+.000062*depthZ*turnSin);

@@ -17,7 +17,7 @@ static class Media {
  public static readonly Dictionary<string,Bitmap> Photos=new Dictionary<string,Bitmap>();
  public static void Load(){
   var assembly=Assembly.GetExecutingAssembly();
-  foreach(string name in new[]{"scene","cat","birds","dog","ocean","skin"}){
+  foreach(string name in new[]{"scene","cat","birds","dog","ocean","skin","gesture"}){
    using(var file=assembly.GetManifestResourceStream(name+".png")){
     if(file==null)throw new InvalidDataException("Missing asset "+name);
     using(var original=new Bitmap(file))Photos[name]=new Bitmap(original);
@@ -239,434 +239,6 @@ internal sealed class FishRig : IDisposable {
  }
  public void Dispose(){surface.Dispose();}
 }
-sealed class Companion : IDisposable {
-    sealed class Beat {
-        public int pose;
-        public double span,hold,hop,end;
-    }
-    readonly Queue<Beat> plan=new Queue<Beat>();
-    readonly Random rng=new Random(Guid.NewGuid().GetHashCode());
-    readonly bool bird,dog;
-    readonly int cell;
-    readonly int[][] tex=new int[6][];
-    readonly double[] feet,ground,eyes,level,tilt;
-    Bitmap buffer,tail;
-    int[] pixels;
-    int old,last=-1;
-    Beat act;
-    double elapsed,t,origin,shift,excited;
-    bool attention;
-    public Companion(string kind,Bitmap sheet) {
-        dog=kind=="dog";bird=kind=="white"||kind=="gray";
-        bool gray=kind=="gray";cell=bird?362:512;
-        if(bird){
-            feet=gray?new double[]{180,179,165,159,181,159}:new double[]{193,181,196,175,193,147};
-            ground=gray?new double[]{342,342,333,326,332,332}:new double[]{343,343,336,332,333,333};
-            eyes=gray?new double[]{182,213,112,79,183,184}:new double[]{193,212,241,251,196,181};
-            level=gray?new double[]{67,76,60,253,74,104}:new double[]{66,75,63,260,69,98};
-            tilt=gray?new double[]{0,38,0,-63,0,29}:new double[]{0,40,0,63,0,29};
-        }else if(dog){
-            feet=new double[]{199,177,201,199,148,146};
-            ground=new double[]{489,489,490,484,449,445};
-            eyes=new double[]{199,201,211,198,146,146};
-            level=new double[]{136,127,151,130,224,367};
-            tilt=new double[]{0,0,28,0,0,0};
-        }else{
-            feet=new double[]{258,247,256,258,174,272};
-            ground=new double[]{495,495,495,494,420,423};
-            eyes=new double[]{264,216,260,264,179,321};
-            level=new double[]{117,117,115,117,208,309};
-            tilt=new double[]{0,0,-33,0,0,14};
-        }
-        for(int k=0;k<6;k++){
-            int col=bird?(gray?2:0)+k%2:k%3,row=bird?k/2:k/3;
-            using(Bitmap pic=new Bitmap(cell,cell,PixelFormat.Format32bppPArgb)){
-                using(Graphics g=Graphics.FromImage(pic)){
-                    g.CompositingMode=CompositingMode.SourceCopy;
-                    g.DrawImage(sheet,new Rectangle(0,0,cell,cell),new Rectangle(col*cell,row*cell,cell,cell),GraphicsUnit.Pixel);
-                }
-                int[] a=tex[k]=new int[cell*cell];
-                var d=pic.LockBits(new Rectangle(0,0,cell,cell),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
-                try{Marshal.Copy(d.Scan0,a,0,a.Length);}finally{pic.UnlockBits(d);}
-                for(int i=0;i<a.Length;i++)if(((uint)a[i]>>24)<11)a[i]=0;
-                if(dog&&k==1)tail=pic.Clone(new Rectangle(321,257,185,216),PixelFormat.Format32bppPArgb);
-                if(dog&&k<4){
-                    int edge=k==1?325:k==2?333:337;
-                    for(int y=181;y<cell;y++)for(int x=edge;x<cell;x++){
-                        if(y>345||x>edge+Math.Max(0,(348-y)/11))a[y*cell+x]=0;
-                    }
-                }
-            }
-        }
-        t=rng.NextDouble()*6;
-        Add(0,.03,1+rng.NextDouble()*2);
-        Next();
-    }
-    void Add(int pose,double span,double hold,double hop=0,double target=0){
-        plan.Enqueue(new Beat{pose=pose,span=span,hold=hold,hop=hop,end=target});
-    }
-    void Plan(){
-        bool play=attention;attention=false;
-        int pick;
-        do{pick=rng.Next(play?4:7);}while(pick==last);
-        last=pick;
-        double wait=.62+rng.NextDouble()*.64;
-        if(bird){
-            if(old!=0)Add(0,.18,.14);
-            if(pick==0||pick==3){
-                double x=(rng.Next(2)==0?1:-1)*(17+rng.Next(12));
-                Add(1,.22,.37);Add(0,.23,.08);
-                Add(2,.31,.22,play?47:34,x);
-                if(pick==3)Add(2,.22,.17,22,x*.46);
-                Add(0,.32,.26,35,0);
-            }else if(pick==1){
-                Add(2,.25,.36);int n=rng.Next(2,5);
-                for(int i=0;i<n;i++){Add(3,.15,.077);Add(2,.18,.16+rng.NextDouble()*.25);}
-                Add(0,.25,.18);
-            }else if(pick==2){
-                Add(1,.23,.51);Add(0,.22,.19);Add(1,.25,wait);Add(0,.21,.2);
-            }else if(pick==4){
-                Add(5,.29,1.7+wait);Add(0,.26,.43);Add(5,.27,1.4);Add(0,.29,.19);
-            }else{
-                Add(4,.12,pick==5 ? .11:2.7+wait);Add(0,.16,.23);
-            }
-        }else{
-            if(old==5)Add(4,.49,.65);
-            if(old>=4)Add(0,.52,.32);
-            if(pick==0||pick==2){
-                Add(1,.31,wait);Add(0,.27,.22);
-                Add(2,.37,play?1.35:wait);Add(0,.34,.17);
-            }else if(pick==1){
-                Add(2,.36,.81);Add(0,.31,.21);
-                Add(3,.088,dog ? .08:.39);Add(0,.13,.32);
-            }else if(pick==3){
-                Add(1,.31,.44);Add(0,.26,.21);Add(3,.08,.09);Add(0,.11,.22);
-            }else if(pick==4||pick==5){
-                Add(3,.11,.18);Add(0,.13,.26);Add(4,.57,1.8+wait);
-                if(pick==5){Add(5,.59,5+rng.NextDouble()*6);Add(4,.51,1.62);}
-                Add(0,.55,.26);
-            }else{
-                Add(3,.12,dog ? .11:.74);Add(0,.16,.38);
-            }
-        }
-        Add(0,.04,play ? .6:1.18+rng.NextDouble()*3.1);
-    }
-    void Next(){
-        if(act!=null){old=act.pose;shift=act.end;}
-        if(plan.Count==0)Plan();
-        origin=shift;act=plan.Dequeue();elapsed=0;
-    }
-    public void React(){
-        attention=true;plan.Clear();excited=3.3;
-        if(act!=null)act.hold=0;
-    }
-    static double Clamp(double x){return x<0?0:x>1?1:x;}
-    static double Ease(double x){x=Clamp(x);return x*x*(3-2*x);}
-    static double Mix(double a,double b,double f){return a+(b-a)*f;}
-    static int Blend(int a,int b,int f){
-        unchecked{
-            int k=256-f;
-            int rb=(((a&0xff00ff)*k+(b&0xff00ff)*f)>>8)&0xff00ff;
-            int ag=((((a>>8)&0xff00ff)*k+((b>>8)&0xff00ff)*f)&(int)0xff00ff00);
-            return rb|ag;
-        }
-    }
-    int Sample(int[] a,double x,double y){
-        if(x<0||y<0||x>=cell-1||y>=cell-1)return 0;
-        int u=(int)x,v=(int)y,n=v*cell+u,f=(int)((x-u)*256);
-        return Blend(Blend(a[n],a[n+1],f),Blend(a[n+cell],a[n+cell+1],f),(int)((y-v)*256));
-    }
-    public void Paint(Graphics g,int width,int height,double dt){
-        if(width<1||height<1)return;
-        dt=Math.Max(0,Math.Min(dt,.14));elapsed+=dt;t+=dt;
-        excited=Math.Max(0,excited-dt);
-        if(elapsed>=act.span+act.hold)Next();
-        double f=Clamp(elapsed/act.span),u=Ease(f);
-        shift=Mix(origin,act.end,u);
-        double hop=act.hop*4*f*(1-f);
-        int p=act.pose,k=u<.5?old:p;
-        double span=bird?453:604,center=(bird?226:dog?218:260)+shift;
-        if(!bird)center+=Mix(Math.Max(0,220-feet[old])*.10,Math.Max(0,220-feet[p])*.10,u);
-        double baseY=span-(bird?23:19)-hop;
-        double relax=elapsed-act.span;
-        double settle=relax<0?0:Math.Exp(-relax*13)*Math.Sin(relax*22);
-        double breath=Math.Sin(t*(bird?4.42:dog?2.96:2.26)+.23*Math.Sin(t*1.7));
-        double nod=bird?Math.Sin(t*3.35)*1.4:Math.Sin(t*1.33)*1.6;
-        if(bird&&k==5)nod+=Math.Sin(t*10)*5;
-        double tip=Mix(tilt[old],tilt[p],u);
-        double ax=Mix(eyes[old]-feet[old],eyes[p]-feet[p],u);
-        double ay=Mix(level[old]-ground[old],level[p]-ground[p],u);
-        double dx=ax-eyes[k]+feet[k];
-        double dy=ay-level[k]+ground[k]+nod+settle*(bird?8:4);
-        double angle=((tip-tilt[k])*.86+nod*.33)*Math.PI/180;
-        double cs=Math.Cos(angle),sn=Math.Sin(angle);
-        int side=Math.Min(396,Math.Max(144,Math.Max(width,height)*3/2));
-        if(buffer==null||buffer.Width!=side){
-            if(buffer!=null)buffer.Dispose();
-            buffer=new Bitmap(side,side,PixelFormat.Format32bppPArgb);pixels=new int[side*side];
-        }
-        int[] a=tex[k];
-        double sc=span/side;
-        int other=k==old?p:old;
-        double theta2=((tip-tilt[other])*.86+nod*.33)*Math.PI/180;
-        double cs2=Math.Cos(theta2),sn2=Math.Sin(theta2),dx2=ax-eyes[other]+feet[other],dy2=ay-level[other]+ground[other]+nod+settle*(bird?8:4);
-        double softWidth=bird ? .24 : .32;
-        int weight=other==k?0:(int)(128*Ease(1-Math.Abs(u-.5)/softWidth));
-        for(int j=0,n=0;j<side;j++){
-            double py=(j+.5)*sc-baseY,sy=py+ground[k];
-            double head=Ease((-py-26)/(Math.Max(43,-ay-26)*.76));
-            double chest=Math.Exp(-Math.Pow((py-ay*.55)/(bird?65:98),2));
-            double stretch=1-chest*breath*(bird ? .012:.009);
-            double yy=sy-head*dy+breath*(bird?1.2:2.2)*head;
-            double rotX=sn*head*(yy-level[k]);
-            double rotY=(cs-1)*head*(yy-level[k]);
-            for(int i=0;i<side;i++,n++){
-                double xx=((i+.5)*sc-center)*stretch+feet[k]-head*dx;
-                double x=xx+(cs-1)*head*(xx-eyes[k])+rotX;
-                double y=yy-sn*head*(xx-eyes[k])+rotY;
-                if(dog&&k==0&&x>177&&x<219&&y>196&&y<243)
-                    y-=Math.Sin(t*11)*3*Ease((y-196)/27);
-                pixels[n]=Sample(a,x,y);
-                if(weight>0){
-                    double xx2=xx-feet[k]+feet[other]+head*(dx-dx2);
-                    double yy2=yy-ground[k]+ground[other]+head*(dy-dy2);
-                    double x2=xx2+(cs2-1)*head*(xx2-eyes[other])+sn2*head*(yy2-level[other]);
-                    double y2=yy2-sn2*head*(xx2-eyes[other])+(cs2-1)*head*(yy2-level[other]);
-                    pixels[n]=Blend(pixels[n],Sample(tex[other],x2,y2),weight);
-                }
-            }
-        }
-        var d=buffer.LockBits(new Rectangle(0,0,side,side),ImageLockMode.WriteOnly,PixelFormat.Format32bppPArgb);
-        try{Marshal.Copy(pixels,0,d.Scan0,pixels.Length);}finally{buffer.UnlockBits(d);}
-        var state=g.Save();
-        try{
-            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode=PixelOffsetMode.Half;
-            float scale=(float)(Math.Min(width,height)/span);
-            g.TranslateTransform((width-scale*(float)span)/2,height-scale*(float)span);
-            g.ScaleTransform(scale,scale);
-            if(dog&&k<4){
-                var ts=g.Save();
-                double intensity=Ease(excited/.55);
-                double freq=7.1*t+Math.Sin(t*2.1);
-                double arc=12+19*intensity+6*Math.Cos(t*1.64);
-                double wag=arc*Math.Sin(freq)-5-13*intensity;
-                g.TranslateTransform((float)(center+126),(float)(baseY-61));
-                g.RotateTransform((float)wag);
-                g.DrawImage(tail,-15,-171,185,216);
-                g.Restore(ts);
-            }
-            g.DrawImage(buffer,0,0,(float)span,(float)span);
-        }finally{g.Restore(state);}
-    }
-    public void Dispose(){
-        if(buffer!=null)buffer.Dispose();
-        if(tail!=null)tail.Dispose();
-    }
-}
-sealed class Habitat:IDisposable {
- readonly bool sea;
- readonly Bitmap original;
- public double time,animTime;
- int w,h;
- struct Field{public double dx,dy,glow;}
- Bitmap panel,tile;
- Graphics canvas;
- int[] pixels,source,stamp;
- byte[] distance;
- Field[] a,b;
- const int Side=256;
- static double S(double t){return Math.Sin(t);}
- static double C(double t){return Math.Cos(t);}
- static double Soft(double t){return t<=0?0:t>=1?1:t*t*(3-2*t);}
- public Habitat(bool ocean){
-  sea=ocean;original=Media.Photos[ocean?"ocean":"scene"];
-  tile=new Bitmap(Side,Side,PixelFormat.Format32bppPArgb);stamp=new int[Side*Side];
-  canvas=Graphics.FromImage(tile);canvas.SmoothingMode=SmoothingMode.AntiAlias;
-  canvas.InterpolationMode=InterpolationMode.HighQualityBilinear;
- }
- void Ensure(int width){
-  int size=Math.Max(384,Math.Min(1280,(width+127)/128*128));
-  if(w==size)return;
-  w=size;h=w*9/16;
-  if(panel!=null)panel.Dispose();
-  panel=new Bitmap(w,h,PixelFormat.Format32bppPArgb);
-  using(var g=Graphics.FromImage(panel)){
-   g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-   g.PixelOffsetMode=PixelOffsetMode.Half;
-   g.DrawImage(original,new Rectangle(0,0,w,h),0,0,original.Width,original.Height,GraphicsUnit.Pixel);
-   if(!sea){g.CompositingMode=CompositingMode.SourceCopy;g.FillRectangle(Brushes.Transparent,0,0,w/3,h/5);}
-  }
-  source=new int[w*h];pixels=new int[w*h];distance=new byte[w*h];a=new Field[w/8+1];b=new Field[a.Length];
-  var d=panel.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
-  try{Marshal.Copy(d.Scan0,source,0,w*h);}finally{panel.UnlockBits(d);}
- }
- void Row(Field[] line,int py,double t){
-  double y=py*941.0/h;
-  for(int k=0;k<line.Length;k++){
-   double x=k*8.0*1672/w,dx=0,dy=0,l=0;
-   double surf=sea?y:y-218;
-   if(surf>=0&&surf<112&&(sea||(x>48&&x<1624))){
-    double q=Soft(surf/17)*Soft((112-surf)/52);
-    dx=q*(5*S(x*.031+t*2.54+y*.26)+7*S(x*.015-t*1.97+y*.13));
-    dy=q*(2.4*C(x*.03+t*2.7+y*.14)+1.8*C(.106*x-t*3.6));
-    l=q*.065*S(y*.27+x*.049+2.64*t);
-   }
-   if(sea){
-    if(x>733&&y<815){
-     double arm=Soft((1630-x)/714),ex=Soft((x-733)/108)*Soft(y/95)*Soft((815-y)/139);
-     double q=1.54*t-2.42*arm+.003*y,z=.039*y+.008*x;
-     dx+=arm*ex*(12*S(q)+6.6*S(q*1.71+2.5)+3.1*S(z+2.4*t));
-     dy+=arm*ex*(29*C(q)+11*S(q*1.78)+7.8*S(z+1.68*t)+3.4*C(z*1.6-2.48*t));
-    }
-    if(x<375&&y>525){
-     double arm=Soft((914-y)/251),ex=Soft((375-x)/89)*Soft((y-525)/92)*Soft(x/65);
-     double q=1.54*t-1.83*arm+.005*x+.86;
-     dx=ex*arm*(16*S(q)+7*S(q*1.68)+3*S(.046*x+2*t+.011*y));
-     dy=ex*arm*(7*C(q)+5*C(q*1.7));
-    }
-   }else if(y<217&&x>690){
-    double bend=Soft((217-y)/178)*Soft((1660-x)/55);
-    dx=bend*(6.4*S(.93*t+x*.002)+2.5*S(1.6*t+x*.024));
-    dy=bend*(2.1*C(1.17*t+x*.016)+1.4*S(1.7*t+x*.008));
-   }
-   if(surf>95){
-    double u=x*.019,v=y*.031,z=S(v*1.06-1.12*t);
-    double m=S(v+.66*S(u*1.62+t*1.08)+.66*z+.68*t)*C(u+.7*S(v*1.24+t*1.26)+.53*S(u*2.29+v-t)-t*.61)+.31*C(.75*u+.87*v+z+.78*t);
-    l+=Soft((surf-95)/588)*(.06+.04*S(.2*u+.18*v+t*.64))*(1/(1+24*m*m)-.15)*(sea?1:.49);
-   }
-   line[k].dx=dx*w/1672;line[k].dy=dy*h/941;line[k].glow=256*l;
-  }
- }
- static int Mix(int c,int d,int f){
-  unchecked{
-   int m=256-f;
-   int rb=(((c&0xff00ff)*m+(d&0xff00ff)*f)>>8)&0xff00ff;
-   int ag=(((c>>8)&0xff00ff)*m+((d>>8)&0xff00ff)*f)&(int)0xff00ff00;
-   return rb|ag;
-  }
- }
- byte Depth(int color,double x,double y){
-  int r=(color>>16)&255,g=(color>>8)&255,blue=color&255;
-  if(sea){
-   if(y>810)return 32;
-   if(x>765&&y>115&&y<813){
-    double m=Soft((r-blue+99)/90.0)*Soft((r-g+82)/84.0);
-    double edge=.23+.4*Soft((1485-x)/660)+.09*S(.026*x+.047*y);
-    if(y>665&&x>1230)edge=.14;
-    return (byte)(255*(1-m*(1-edge)));
-   }
-   if(x<773&&y>66){
-    if(x<361&&y>560&&g>blue+18)return 48;
-    return (byte)(255-Soft((r-blue+94)/82.0)*Soft((r-g+73)/69.0)*(y>518?169:95));
-   }
-  }else if(y>=295){
-   if(x<756||y>485){
-    double m=Soft((g-blue+13)/53.0);
-    return (byte)(255-m*(55+136*Soft((y-350)/420)));
-   }
-  }
-  return 255;
- }
- void Raster(){
-  Row(a,0,time);
-  for(int y=0;y<h;y+=8){
-   Row(b,y+8,time);
-   for(int j=0;j<8;j++){
-    double f=j*.125,Y=(y+j)*941.0/h;
-    for(int x=0;x<w;x+=8){
-     int k=x/8,pos=(y+j)*w+x;
-     double dx=a[k].dx+f*(b[k].dx-a[k].dx),dy=a[k].dy+f*(b[k].dy-a[k].dy),lit=a[k].glow+f*(b[k].glow-a[k].glow);k++;
-     double sx=(a[k].dx+f*(b[k].dx-a[k].dx)-dx)*.125,sy=(a[k].dy+f*(b[k].dy-a[k].dy)-dy)*.125;
-     double sl=(a[k].glow+f*(b[k].glow-a[k].glow)-lit)*.125;
-     bool warp=dx!=0||dy!=0||sx!=0||sy!=0;
-     for(int i=0;i<8;i++,pos++,dx+=sx,dy+=sy,lit+=sl){
-      int c=source[pos];
-      if(warp){
-       double u=Math.Max(0,Math.Min(w-1.001,x+i+dx)),v=Math.Max(0,Math.Min(h-1.001,y+j+dy));
-       int p=(int)u+(int)v*w,fu=(int)((u-(int)u)*256),fv=(int)((v-(int)v)*256);
-       c=Mix(Mix(source[p],source[p+1],fu),Mix(source[p+w],source[p+w+1],fu),fv);
-      }
-      distance[pos]=Depth(c,(x+i)*1672.0/w,Y);
-      if((uint)c>>24==255){
-       if(lit>1)c=Mix(c,unchecked((int)0xffccfaff),(int)lit);
-       else if(lit<-1)c=Mix(c,unchecked((int)0xff062c42),(int)(-lit));
-      }
-      pixels[pos]=c;
-     }
-    }
-   }
-   var sw=a;a=b;b=sw;
-  }
- }
- void Layer(FishRig rig,Swimmer fish){
-  double scale=w/1672.0;
-  int cx=(int)Math.Round(fish.x*scale),cy=(int)Math.Round(fish.y*h/941.0);
-  float len=(float)Math.Min(172,fish.type.size*scale*(1.15-fish.z*.35)*fish.growth);
-  int radius=Math.Min(126,(int)Math.Ceiling(len*.76+4)),span=radius*2;
-  canvas.Clear(Color.Transparent);
-  if(fish.type.art==null)rig.Draw(canvas,fish.type.skin,128,128,len,fish.yaw,fish.pitch,fish.phase,fish.z);
-  else fish.type.art.Draw(canvas,fish,len,animTime);
-  canvas.Flush();
-  var data=tile.LockBits(new Rectangle(128-radius,128-radius,span,span),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
-  try{
-   for(int y=0;y<span;y++)Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),stamp,y*span,span);
-  }finally{tile.UnlockBits(data);}
-  int offset=(int)(fish.z*255);
-  for(int j=0,k=0;j<span;j++){
-   int row=cy-radius+j;
-   if(row<(sea?5:h*229/941)||row>=h-4){k+=span;continue;}
-   for(int i=0;i<span;i++,k++){
-    int c=stamp[k];if(c==0)continue;
-    int x=cx-radius+i;
-    if(x<(sea?3:w*51/1672)||x>=(sea?w-3:w*1621/1672))continue;
-    int n=row*w+x,diff=distance[n]-offset;
-    if(diff<=-17)continue;
-    int bg=pixels[n],inv=255-(int)((uint)c>>24);
-    int red=((c>>16)&255)+((bg>>16)&255)*inv/255;
-    int green=((c>>8)&255)+((bg>>8)&255)*inv/255;
-    int blue=(c&255)+(bg&255)*inv/255;
-    int result=unchecked((int)0xff000000)|(Math.Min(255,red)<<16)|(Math.Min(255,green)<<8)|Math.Min(255,blue);
-    pixels[n]=diff>=17?result:Mix(bg,result,(int)(256*Soft((diff+17)/34.0)));
-   }
-  }
- }
- public void Paint(Graphics g,int width,int height,School school,FishRig rig){
-  Ensure(width);time=school.flow;animTime=school.t;Raster();
-  school.fish.Sort(delegate(Swimmer one,Swimmer two){return two.z.CompareTo(one.z);});
-  foreach(var member in school.fish)Layer(rig,member);
-  var data=panel.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,PixelFormat.Format32bppPArgb);
-  try{Marshal.Copy(pixels,0,data.Scan0,pixels.Length);}finally{panel.UnlockBits(data);}
-  var state=g.Save();
-  try{
-   g.ScaleTransform(width/1672f,height/941f);
-   g.PixelOffsetMode=PixelOffsetMode.Half;g.InterpolationMode=InterpolationMode.HighQualityBilinear;
-   g.DrawImage(panel,new Rectangle(0,0,1672,941),0,0,w,h,GraphicsUnit.Pixel);
-   g.SmoothingMode=SmoothingMode.AntiAlias;
-   if(sea){
-    using(var edge=new Pen(Color.FromArgb(155,225,255,253),4))g.DrawRectangle(edge,2,2,1667,936);
-    using(var edge=new Pen(Color.FromArgb(128,37,92,116),2))g.DrawRectangle(edge,6,6,1659,928);
-   }
-   using(var dust=new SolidBrush(Color.White))
-   for(int i=0;i<(sea?66:24);i++){
-    float x=(float)(72+(i*174.32)%1520+14*S(.7*time+.2*i));
-    float y=(float)(852-((time*(4+(i%7)*1.4)+i*241.7)%(sea?808:563)));
-    float r=.95f+.63f*(i%4);dust.Color=Color.FromArgb(52+(int)(29*S(i+time)),235,253,255);
-    g.FillEllipse(dust,x,y,r,r);
-   }
-   foreach(var p in school.food){
-    float x=(float)p.x,y=(float)p.y;
-    g.FillEllipse(Brushes.SaddleBrown,x-3.6f,y-3.6f,7.2f,7.2f);g.DrawEllipse(Pens.Wheat,x-3.6f,y-3.6f,7.2f,7.2f);
-   }
-   double progress=(school.t-school.fed)/1.48;
-   if(progress>=0&&progress<1){
-    float r=(float)(9+134*progress);
-    using(var pen=new Pen(Color.FromArgb((int)(182*(1-progress)),Color.White),2))g.DrawEllipse(pen,(float)school.at-r,(sea?39:234)-r*.08f,2*r,r*.16f);
-   }
-  }finally{g.Restore(state);}
- }
- public void Dispose(){canvas.Dispose();tile.Dispose();if(panel!=null)panel.Dispose();}
-}
 public sealed class ClipInfo {
  public int cols=1,rows=1,frames=1;
  public double fps=12;
@@ -887,6 +459,7 @@ sealed class School:IDisposable{
 }
 public sealed class Slot {
  public int x,y,w;
+ public int perch=1;
  public bool show=true,pass=true;
 }
 public sealed class LayoutState{
@@ -945,6 +518,11 @@ sealed class Floating:Form{
  readonly Station host;
  public Slot slot;
  readonly Companion animal;
+ public readonly Playfield play;
+ public int OtherBirdWidth(){return host.Partner(id);}
+ public void Remember(){host.Dirty();}
+ protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(!Visible&&play!=null)play.HideProps();}
+
  readonly Habitat water;
  public readonly School school;
  readonly FishRig rig;
@@ -957,7 +535,7 @@ sealed class Floating:Form{
   ShowInTaskbar=false;TopMost=true;AutoScaleMode=AutoScaleMode.None;
   if(group!=null)water=new Habitat(group.sea);else{
    string kind=new[]{"white","gray","cat","dog"}[id-2];
-   animal=new Companion(kind,Media.Photos[id<4?"birds":kind]);
+   animal=new Companion(kind,Media.Photos[id<4?"birds":kind]);play=new Playfield(this,animal);
   }
   Position();MouseDown+=Down;MouseMove+=MovePet;MouseUp+=Up;
   MouseCaptureChanged+=delegate{if(!Capture)dragging=false;};
@@ -971,7 +549,7 @@ sealed class Floating:Form{
   if(!Screen.AllScreens.Any(s=>Rectangle.Intersect(s.WorkingArea,r).Width>40&&Rectangle.Intersect(s.WorkingArea,r).Height>35)){
    var area=Screen.PrimaryScreen.WorkingArea;r.Location=new Point(area.Left+40,area.Top+40);slot.x=r.X;slot.y=r.Y;
   }
-  Bounds=r;
+  if(play!=null)play.Reset();Bounds=r;
  }
  public void Pass(bool yes){
   if(dragging||yes==locked)return;
@@ -991,7 +569,11 @@ sealed class Floating:Form{
   Point mouse=Control.MousePosition;
   int dx=mouse.X-press.X,dy=mouse.Y-press.Y;
   if(!moved&&Math.Abs(dx)+Math.Abs(dy)<5)return;
-  moved=true;slot.x=anchor.X+dx;slot.y=anchor.Y+dy;Location=new Point(slot.x,slot.y);
+  if(!moved&&play!=null){
+   anchor=new Point(Left+(Width-slot.w)/2,Top+Height-slot.w);
+   slot.perch=0;play.Reset();Size=new Size(slot.w,slot.w);
+  }
+  moved=true;slot.x=anchor.X+dx;slot.y=anchor.Y+dy;Location=new Point(slot.x,slot.y);if(play!=null)play.Reset();
  }
  void Up(object sender,MouseEventArgs e){
   if(!dragging)return;
@@ -1005,11 +587,12 @@ sealed class Floating:Form{
   base.WndProc(ref m);
  }
  public void ResizeBy(double ratio){
-  int before=Width,height=Height;slot.w=(int)Math.Round(before*ratio);Position();
+  int before=play==null?Width:slot.w,height=play==null?Height:slot.w;slot.w=(int)Math.Round(before*ratio);Position();
   slot.x+=(before-Width)/2;slot.y+=height-Height;Position();if(Visible)Present(0);host.Dirty();host.SizeNote();
  }
- public void ActionAt(double x){if(school!=null)school.Feed(x);else animal.React();host.ResumeAll();}
- public Bitmap Render(double dt){
+ public void ActionAt(double x){if(school!=null)school.Feed(x);else host.Gesture(id,"pet",Point.Empty,false);host.ResumeAll();}
+ public Bitmap Render(double dt){return RenderAt(dt,Width,Height);}
+ internal Bitmap RenderAt(double dt,int Width,int Height){
   if(image==null||image.Width!=Width||image.Height!=Height){
    if(image!=null)image.Dispose();image=new Bitmap(Width,Height,PixelFormat.Format32bppPArgb);
   }
@@ -1023,23 +606,44 @@ sealed class Floating:Form{
  internal Bitmap Frame { get { return image; } }
  internal bool Passing { get { return (GetStyle(Handle,-20)&32)!=0; } }
  public void Present(double dt){
-  Bitmap output=Render(dt);
+  if(play!=null){image=play.Paint(image,dt);Blit(this,image,play.DrawAt,255);}
+  else Blit(this,Render(dt),Location,255);
+ }
+ public void FlushTank(){Blit(this,image,Location,255);}
+ public static void Blit(Form window,Bitmap output,Point point,byte alpha){
   IntPtr desktop=GetDC(IntPtr.Zero),dc=CreateCompatibleDC(desktop),pic=IntPtr.Zero,old=IntPtr.Zero;
   try{
    pic=output.GetHbitmap(Color.FromArgb(0));old=SelectObject(dc,pic);
-   var pt=Location;var size=Size;var start=new Point();
-   var blend=new Blend{alpha=255,mode=1};
-   if(!UpdateLayeredWindow(Handle,desktop,ref pt,ref size,dc,ref start,0,ref blend,2))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   var pt=point;var size=output.Size;var start=new Point();
+   var blend=new Blend{alpha=alpha,mode=1};
+   if(!UpdateLayeredWindow(window.Handle,desktop,ref pt,ref size,dc,ref start,0,ref blend,2))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
   }finally{
    if(old!=IntPtr.Zero)SelectObject(dc,old);if(pic!=IntPtr.Zero)DeleteObject(pic);
    DeleteDC(dc);ReleaseDC(IntPtr.Zero,desktop);
   }
  }
  protected override void Dispose(bool disposing){
-  if(disposing){if(image!=null)image.Dispose();if(animal!=null)animal.Dispose();if(water!=null)water.Dispose();}
+  if(disposing){if(image!=null)image.Dispose();if(play!=null)play.Dispose();if(animal!=null)animal.Dispose();if(water!=null)water.Dispose();}
   base.Dispose(disposing);
  }
-}sealed class Station:Form {
+} 
+sealed class Station:Form {
+ int activePet=2;
+ readonly FishRig reefRig;
+ readonly double[] tankTime=new double[2];
+ public int Partner(int i){var other=pets[5-i];return other==null?0:other.slot.w;}
+ public void Gesture(int i,string action,Point cursor,bool dismiss){
+  activePet=i;var pet=pets[i];ResumeAll();
+  if(!pet.slot.show){pet.slot.show=true;SyncWindow(i);Dirty();}
+  if(dismiss)Hide();
+  pet.play.Command(action,cursor);
+ }
+ void MoveToRail(int i,int k){
+  activePet=i;ResumeAll();var p=pets[i];
+  if(!p.slot.show){p.slot.show=true;SyncWindow(i);}
+  p.play.SetRail(k);SelectTab(i);Hide();
+ }
+
  public static readonly string[] Names={"月季水草缸","潮间海水缸","小白 · 白文鸟","嘚嘚 · 灰文鸟","异瞳三花","长尾柯基"};
  static readonly Color Teal=Color.FromArgb(20,100,108),Ink=Color.FromArgb(33,58,64),Quiet=Color.FromArgb(84,112,117);
  readonly Floating[] pets=new Floating[6];
@@ -1067,7 +671,7 @@ sealed class Floating:Form{
   for(int i=0;i<6;i++){
    int n=i<2?w:i<4?bird:big;
    int x=i==0?gap:i==1?a.Width-w-gap:i==2?gap:i==3?gap+bird:i==4?a.Width-gap-2*big:a.Width-gap-big;
-   result[i]=new Slot{x=a.Left+x,y=i<2?a.Top+gap:a.Bottom-n,w=n};
+   result[i]=new Slot{x=a.Left+x,y=i==0?a.Top+gap:i==1?a.Top+gap+(int)(bird*.93)+14:a.Bottom-n,w=n,perch=i==2?2:1};
   }
   return result;
  }
@@ -1077,6 +681,7 @@ sealed class Floating:Form{
   FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
   AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(724,542);TopMost=true;
   rig=new FishRig(Media.Photos["skin"],null);
+  reefRig=new FishRig(Media.Photos["skin"],null);
   save=new LayoutState{slots=Preset()};
   if(!verify&&File.Exists(Disk.State)){
    try{
@@ -1086,22 +691,29 @@ sealed class Floating:Form{
     save=s;
    }catch(Exception e){startup="未能完整载入上次设置。"+e.Message;}
   }
-  save.fps=Math.Max(15,Math.Min(40,save.fps));
+  save.fps=save.fps==15?15:60;
   schools[0].current=School.Clamp(save.breeze,0,1.6);schools[1].current=School.Clamp(save.tide,0,1.6);
-  for(int i=0;i<6;i++)pets[i]=new Floating(this,i,save.slots[i],i<2?schools[i]:null,rig);
+  for(int i=0;i<6;i++)pets[i]=new Floating(this,i,save.slots[i],i<2?schools[i]:null,i==1?reefRig:rig);
   if(verify)return;
   Ui();BuildTray();SelectTab(0);
-  timer.Interval=(int)Math.Round(1000.0/save.fps);timer.Tick+=TickAll;
+  timer.Interval=save.fps==15?65:15;timer.Tick+=TickAll;
  }
  protected override void OnShown(EventArgs e){
   base.OnShown(e);if(check||started)return;started=true;
   bool registered=RegisterHotKey(Handle,208,0x4003,0x77);
+  for(int key=5;key<8;key++)RegisterHotKey(Handle,200+key,0x4003,(uint)(0x6f+key));
   note.Text=startup??(registered?"按住 Ctrl + Alt 可临时拖动、滚轮缩放或点击互动。Ctrl + Alt + F8 打开面板。":"Ctrl + Alt + F8 已被占用，可双击托盘图标打开。按住 Ctrl + Alt 临时互动。");
   for(int i=0;i<6;i++)SyncWindow(i);
   BringToFront();Activate();last=watch.Elapsed.TotalSeconds;timer.Start();
  }
  protected override void WndProc(ref Message m){
-  if(m.Msg==0x312&&m.WParam.ToInt32()==208){Open(selected);return;}
+  if(m.Msg==0x312){
+   int key=m.WParam.ToInt32()-200;
+   if(key==8){Open(selected);return;}
+   if(key>=5&&key<=7){
+    Gesture(activePet,key==5?"feed":key==6?"palm":"pet",Control.MousePosition,true);return;
+   }
+  }
   base.WndProc(ref m);
  }
  void SyncWindow(int i){
@@ -1113,7 +725,7 @@ sealed class Floating:Form{
  }
  public void ResumeAll(){frozen=false;if(pause!=null)pause.Text="暂停";}
  public void Dirty(){changed=true;saveAt=watch.Elapsed.TotalSeconds+.6;}
- public void SizeNote(){if(sizeText!=null)sizeText.Text=pets[selected].Width+" px";}
+ public void SizeNote(){if(sizeText!=null)sizeText.Text=pets[selected].slot.w+" px";}
  void SaveNow(){
   changed=false;
   try{
@@ -1125,10 +737,24 @@ sealed class Floating:Form{
   double now=watch.Elapsed.TotalSeconds,dt=Math.Max(0,Math.Min(.12,now-last));last=now;
   if(changed&&now>saveAt)SaveNow();
   bool temp=(Control.ModifierKeys&(Keys.Control|Keys.Alt))==(Keys.Control|Keys.Alt);
-  foreach(var p in pets)if(p.Visible){
-   p.Pass(p.slot.pass&&!temp);
-   if(!frozen)p.Present(dt);
+  foreach(var p in pets)if(p.Visible)p.Pass(p.slot.pass&&!temp);
+  if(!frozen)RefreshPets(dt,false);
+ }
+ // Each aquarium owns a separate mesh rasterizer. Animate the pets on the UI
+ // thread while the tank frames render. Never read a control on a worker.
+ void RefreshPets(double dt,bool every){
+  var jobs=new System.Threading.Tasks.Task[2];
+  for(int j=0;j<2;j++){
+   var p=pets[j];if(!p.Visible)continue;
+   tankTime[j]+=dt;
+   if(!every&&tankTime[j]<.036&&p.Frame!=null)continue;
+   int width=p.Width,height=p.Height;double step=tankTime[j];tankTime[j]=0;
+   jobs[j]=System.Threading.Tasks.Task.Run(delegate{p.RenderAt(step,width,height);});
   }
+  try{
+   for(int i=2;i<6;i++)if(pets[i].Visible)pets[i].Present(dt);
+  }finally{foreach(var job in jobs)if(job!=null)job.Wait();}
+  for(int j=0;j<2;j++)if(jobs[j]!=null)pets[j].FlushTank();
  }
  void BuildTray(){
   var menu=new ContextMenuStrip();
@@ -1142,7 +768,7 @@ sealed class Floating:Form{
   }
   menu.Opening+=delegate{for(int i=0;i<6;i++)((ToolStripMenuItem)menu.Items[i+3]).Checked=pets[i].slot.show;};
   menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出桌宠",null,delegate{Quit();});
-  tray=new NotifyIcon{Icon=SystemIcons.Application,Text="RoseShoal 3 · 双击打开控制台",Visible=true,ContextMenuStrip=menu};
+  tray=new NotifyIcon{Icon=SystemIcons.Application,Text="RoseShoal 4 · 双击打开控制台",Visible=true,ContextMenuStrip=menu};
   tray.DoubleClick+=delegate{Open(selected);};
  }
  static Label Txt(Control parent,string text,int x,int y,int w,int h,float size,bool bold=false){
@@ -1160,7 +786,7 @@ sealed class Floating:Form{
  }
  void Ui(){
   Txt(this,"桌面栖息地",20,12,183,42,16,true);
-  Txt(this,"ROSESHOAL     /     03",21,51,200,22,8);
+  Txt(this,"ROSESHOAL     /     04",21,51,200,22,8);
   pause=Btn(this,"暂停",381,22,72,delegate{frozen=!frozen;pause.Text=frozen?"继续":"暂停";});
   Btn(this,"重排",460,22,72,delegate{
    var slots=Preset();
@@ -1177,7 +803,7 @@ sealed class Floating:Form{
  }
  void ShowAll(bool value){for(int i=0;i<6;i++){pets[i].slot.show=value;SyncWindow(i);}Dirty();SelectTab(selected);}
  void SelectTab(int i){
-  selected=i;body.SuspendLayout();
+  selected=i;if(i>=2)activePet=i;body.SuspendLayout();
   while(body.Controls.Count>0)body.Controls[0].Dispose();
   for(int j=0;j<6;j++){
    tabs[j].BackColor=i==j?Teal:Color.White;tabs[j].ForeColor=i==j?Color.White:Ink;
@@ -1192,15 +818,25 @@ sealed class Floating:Form{
   sizeText=Txt(body,"",116,56,70,33,9,true);SizeNote();
   Btn(body,"＋",184,56,40,delegate{pet.ResizeBy(1.12);});
   Btn(body,"移到中央",267,56,108,delegate{Rectangle r=Screen.FromControl(this).WorkingArea;
-    slot.x=r.Left+(r.Width-pet.Width)/2;slot.y=r.Top+(r.Height-pet.Height)/2;pet.Position();Dirty();Hide();});
-  Btn(body,i<2?"投喂":"互动",385,56,115,delegate{pet.ActionAt(846);if(!slot.show){slot.show=true;SyncWindow(i);SelectTab(i);Dirty();}},true);
+    if(pet.play!=null)slot.perch=0;slot.x=r.Left+(r.Width-slot.w)/2;slot.y=r.Top+(r.Height-(pet.play!=null?slot.w:pet.Height))/2;pet.Position();Dirty();Hide();});
+  Btn(body,i<2?"投喂":"摸摸头",385,56,115,delegate{if(i>=2){Gesture(i,"pet",Point.Empty,true);return;}pet.ActionAt(846);if(!slot.show){slot.show=true;SyncWindow(i);SelectTab(i);Dirty();}},true);
   if(i<2)TankControls(i);else{
-   string[] texts={"歪头观察、起跳落地、啄食、理羽和小憩","侧身观察、连续小跳、低头啄食、理羽和休息","侧望、歪头、慢眨眼、趴下和蜷睡","侧望、歪头、眨眼、摇尾、趴下和休息"};
-   Txt(body,"日常动作",19,110,220,28,10,true);
-   Txt(body,texts[i-2],19,143,460,32,9);
-   Txt(body,"按住 Ctrl + Alt 再点击桌宠即可互动。右键可回到这个页面。",19,187,480,38,9);
-   Txt(body,"摆放",19,251,220,28,10,true);
-   Txt(body,"按住 Ctrl + Alt，用左键拖动或滚轮缩放。每只桌宠单独记住位置、大小和鼠标穿透设置。",19,282,458,61,9);
+   bool bird=i<=3;
+   Txt(body,bird?"和文鸟一起玩":"陪伴",19,106,425,29,10,true);
+   Btn(body,bird?"撒加那利子":"丢小零食",19,142,151,delegate{Gesture(i,"feed",Point.Empty,true);},true);
+   Btn(body,bird?"伸出手掌":"来我身边",182,142,151,delegate{Gesture(i,"palm",Point.Empty,true);});
+   Btn(body,bird?"飞回去":"回到原位",345,142,155,delegate{Gesture(i,"home",Point.Empty,true);});
+   if(bird){
+    Txt(body,"固定站杆",19,190,440,29,10,true);
+    Btn(body,"圆环",19,224,151,delegate{MoveToRail(i,2);},slot.perch==2);
+    Btn(body,"一字横杆",182,224,151,delegate{MoveToRail(i,1);},slot.perch==1);
+    Btn(body,"自由摆放",345,224,155,delegate{MoveToRail(i,0);},slot.perch==0);
+   }else{
+    Btn(body,"原地打个盹",19,206,151,delegate{Gesture(i,"sleep",Point.Empty,true);});
+    Txt(body,"呼唤后会靠近你，在身旁趴下休息。",182,204,322,37,9);
+   }
+   Txt(body,"快捷操作    ·    当前选中的伙伴",19,272,475,28,9,true);
+   Txt(body,"按住 Ctrl + Alt，再按 F5 随机投食，F6 在鼠标位置"+(bird?"伸手":"呼唤")+"，F7 摸头，F8 打开面板。按住 Ctrl + Alt 拖动可改变位置，滚轮可缩放。",19,300,465,86,9);
   }
   body.ResumeLayout(true);
  }
@@ -1212,7 +848,7 @@ sealed class Floating:Form{
   var percent=Txt(body,rate.Value+"%",362,99,60,29,9,true);
   rate.ValueChanged+=delegate{s.current=rate.Value/100.0;percent.Text=rate.Value+"%";Dirty();};
   Check(body,"节能",save.fps==15,427,99,81,delegate(object sender,EventArgs e){
-   save.fps=((CheckBox)sender).Checked?15:25;timer.Interval=1000/save.fps;Dirty();
+   save.fps=((CheckBox)sender).Checked?15:60;timer.Interval=save.fps==15?65:15;Dirty();
   });
   var cap=Txt(body,"",19,134,140,27,9,true);
   Txt(body,"类型",158,134,56,27,9);Txt(body,"体长",228,134,56,27,9);Txt(body,"游速",300,134,56,27,9);Txt(body,"数量",373,134,56,27,9);
@@ -1288,68 +924,95 @@ sealed class Floating:Form{
    }catch(Exception ex){MessageBox.Show(this,ex.Message,"导入未完成");}
   }
  }
+ void DemoPlace(int j,Rectangle area,int x,int y,int size,int perch){
+  var p=pets[j];p.slot.w=size*area.Width/1280;p.slot.x=area.X+x*area.Width/1280;p.slot.y=area.Y+y*area.Width/1280;
+  p.slot.show=true;p.slot.perch=perch;
+  if(p.play!=null)p.play.PreviewArea=area;
+  p.Position();SyncWindow(j);
+ }
+ void Shot(int n,Rectangle r){
+  for(int i=0;i<6;i++){pets[i].Hide();pets[i].slot.show=false;}
+  if(n==0){
+   DemoPlace(0,r,20,12,603,0);DemoPlace(1,r,648,17,602,0);
+   DemoPlace(2,r,60,437,231,0);DemoPlace(3,r,298,437,231,0);
+   DemoPlace(4,r,552,374,303,0);DemoPlace(5,r,904,374,303,0);
+  }else if(n==1){
+   DemoPlace(1,r,40,23,1200,0);
+  }else if(n==2){
+   DemoPlace(2,r,64,396,295,2);DemoPlace(3,r,380,396,295,1);
+  }else{
+   DemoPlace(4,r,21,203,422,0);DemoPlace(5,r,795,203,422,0);
+  }
+ }
  public void Record(){
-  const int fps=20,total=12*fps;
+  const int fps=30,total=26*fps;
   Ui();var controller=Handle;
   for(int tab=0;tab<6;tab++)SelectTab(tab);
   var area=Screen.PrimaryScreen.WorkingArea;
   int unit=Math.Min(88,Math.Min((area.Width-40)/16,(area.Height-86)/9));
   if(unit<36)throw new InvalidOperationException("Screen too small");
   int width=unit*16,height=unit*9;
-  int[] xs={28,653,88,325,560,890},ws={599,599,208,208,316,316};
-  var color=Color.FromArgb(228,238,237);
+  var color=Color.FromArgb(226,235,234);
   string stage=Disk.PathFor("frames.part"),movie=Disk.PathFor("RoseShoal-Live.avi");
   using(var backdrop=new Form{Text="RoseShoal   /   运行测试与录制",ClientSize=new Size(width,height),BackColor=color,
    FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterScreen,TopMost=true,MinimizeBox=false,MaximizeBox=false})
   using(var frame=new Bitmap(width,height,PixelFormat.Format24bppRgb)){
-   backdrop.Show();backdrop.Refresh();
-   Point corner=backdrop.PointToScreen(Point.Empty);
+   backdrop.Show();backdrop.Refresh();Point corner=backdrop.PointToScreen(Point.Empty);
+   var r=new Rectangle(corner,new Size(width,height));Shot(0,r);
    for(int j=0;j<6;j++){
-    var p=pets[j];p.slot.w=ws[j]*width/1280;
-    p.slot.x=corner.X+xs[j]*width/1280;
-    p.slot.y=corner.Y+(j<2?height/25:height-p.slot.w-height/23);
-    p.Position();SyncWindow(j);
+    var p=pets[j];
     if(!p.IsHandleCreated||!p.Visible)throw new InvalidOperationException(Names[j]+" window");
-    p.Pass(false);
-    if(p.Passing)throw new InvalidOperationException("Interactive style "+j);
-    p.Pass(true);
-    if(!p.Passing)throw new InvalidOperationException("Click through "+j);
+    p.Pass(false);if(p.Passing)throw new InvalidOperationException("Interactive style "+j);
+    p.Pass(true);if(!p.Passing)throw new InvalidOperationException("Click through "+j);
    }
    Application.DoEvents();
    pets[1].Hide();SyncWindow(1);
    if(!pets[1].Visible||!pets[0].Visible)throw new InvalidOperationException("Independent windows");
    File.AppendAllText(Disk.PathFor("check.txt"),"6 tabs, 6 layered windows, input styles, hide/show OK\r\n");
-   int frames=0,draws=0,cue=0;double prev=0;
-   double[] cues={.65,1.05,1.45,2.1,2.65,3.4,6.1,7.0,7.7,8.6,9.4,10.2};
-   int[] actors={0,2,1,3,4,5,1,2,0,4,3,5};
-   double[] targets={532,0,1253,0,0,0,462,0,1208,0,0,0};
+   int frames=0,draws=0,cue=0,birdFrames=0,flightFrames=0;double prev=0;
+   double[] cues={.5,2.45,3.25,7.1,7.68,9.60,13.18,15.44,17.95,19.85,20.45,21.36,23.56,24.41};
    using(var recorder=new AviWriter(stage,width,height,fps)){
     var clock=Stopwatch.StartNew();
     while(frames<total){
      Application.DoEvents();
      if(backdrop.IsDisposed||!backdrop.Visible)throw new OperationCanceledException("Preview closed");
      double now=clock.Elapsed.TotalSeconds;
-     if(now*fps<frames){System.Threading.Thread.Sleep(2);continue;}
+     if(now*fps<frames){System.Threading.Thread.Sleep(1);continue;}
      while(cue<cues.Length&&now>=cues[cue]){
-      pets[actors[cue]].ActionAt(targets[cue]);cue++;
+      switch(cue++){
+       case 0:pets[0].ActionAt(952);break;
+       case 1:Shot(1,r);break;
+       case 2:pets[1].ActionAt(968);break;
+       case 3:Shot(2,r);break;
+       case 4:pets[2].play.PreviewTarget=new Point(r.Left+width*23/100,r.Top+height*79/100);Gesture(2,"feed",Point.Empty,false);break;
+       case 5:pets[3].play.PreviewTarget=new Point(r.Left+width*65/100,r.Top+height*73/100);Gesture(3,"palm",Point.Empty,false);break;
+       case 6:Gesture(3,"pet",Point.Empty,false);break;
+       case 7:Gesture(3,"home",Point.Empty,false);break;
+       case 8:Gesture(2,"pet",Point.Empty,false);break;
+       case 9:Shot(3,r);break;
+       case 10:Gesture(4,"pet",Point.Empty,false);break;
+       case 11:pets[5].play.PreviewTarget=new Point(r.Left+width*58/100,r.Top+height*84/100);Gesture(5,"feed",Point.Empty,false);break;
+       case 12:Gesture(4,"sleep",Point.Empty,false);break;
+       case 13:Gesture(5,"pet",Point.Empty,false);break;
+      }
      }
-     if(now-prev>1.0)throw new InvalidOperationException("Test interrupted for over 1 second");
-     double dt=Math.Min(.12,now-prev);prev=now;
-     corner=backdrop.PointToScreen(Point.Empty);
+     if(now-prev>1.5)throw new InvalidOperationException("Capture stalled");
+     double dt=Math.Min(.14,now-prev);prev=now;
+     RefreshPets(dt,true);
+     if(cue>=4&&cue<10){
+      birdFrames++;if(pets[2].play.Moving||pets[3].play.Moving)flightFrames++;
+     }
      using(var g=Graphics.FromImage(frame)){
       g.Clear(color);
       for(int j=0;j<6;j++){
-       var p=pets[j];
-       int px=xs[j]*width/1280,py=j<2?height/25:height-p.Width-height/23;
-       if(p.Left!=corner.X+px||p.Top!=corner.Y+py)p.Location=new Point(corner.X+px,corner.Y+py);
-       p.Present(dt);
-       if(!p.Visible)throw new InvalidOperationException(Names[j]+" hidden");
-       g.DrawImageUnscaled(p.Frame,px,py);
+       var p=pets[j];if(!p.Visible)continue;
+       if(p.play==null)g.DrawImageUnscaled(p.Frame,p.Left-corner.X,p.Top-corner.Y);
+       else p.play.Composite(g,corner,p.Frame);
       }
      }
      int stop=Math.Min(total,(int)(now*fps)+1);
-     if(frames<=62&&stop>62)frame.Save(Disk.PathFor("RoseShoal-Running.png"),ImageFormat.Png);
-     if(frames<=179&&stop>179)frame.Save(Disk.PathFor("RoseShoal-Running2.png"),ImageFormat.Png);
+     if(frames<=137&&stop>137)frame.Save(Disk.PathFor("RoseShoal-Running.png"),ImageFormat.Png);
+     if(frames<=370&&stop>370)frame.Save(Disk.PathFor("RoseShoal-Running2.png"),ImageFormat.Png);
      while(frames<stop){recorder.Add(frame);frames++;}
      draws++;
     }
@@ -1357,13 +1020,15 @@ sealed class Floating:Form{
    foreach(var pet in pets)pet.Hide();
    backdrop.Close();
    AviWriter.Check(stage,total);
-   if(draws<48||cue!=cues.Length)throw new InvalidDataException("Too few live updates");
+   if(draws<200||cue!=cues.Length||flightFrames<50||pets[2].play.Arrivals<2||pets[2].play.Bites!=1||
+    pets[3].play.Arrivals<2||pets[3].play.Sleeps!=1||pets[3].play.Touches==0||pets[4].play.Sleeps==0||
+    pets[4].play.Touches==0||pets[5].play.Bites==0)throw new InvalidDataException("Demo cues incomplete");
    File.Move(stage,movie);
-   File.AppendAllText(Disk.PathFor("check.txt"),"Live updates "+draws+", frames "+frames+", "+width+" x "+height+", 12 s. AVI readback OK\r\n");
-   using(var receipt=new Bitmap(720,410))
+   File.AppendAllText(Disk.PathFor("check.txt"),"Perches, seed, palm, rest, head strokes and return OK. Bird scene updates "+birdFrames+", flight sequence updates "+flightFrames+"\r\nLive updates "+draws+", frames "+frames+", "+width+" x "+height+", 26 s. AVI readback OK\r\n");
+   using(var receipt=new Bitmap(800,510))
    using(var g=Graphics.FromImage(receipt))
    using(var font=new Font("Consolas",12f)){
-    g.Clear(Color.White);g.DrawString(File.ReadAllText(Disk.PathFor("check.txt")),font,Brushes.DarkSlateGray,new RectangleF(12,12,696,384));
+    g.Clear(Color.White);g.DrawString(File.ReadAllText(Disk.PathFor("check.txt")),font,Brushes.DarkSlateGray,new RectangleF(12,12,776,486));
     receipt.Save(Disk.PathFor("Verified.png"),ImageFormat.Png);
    }
   }
@@ -1412,7 +1077,7 @@ sealed class Floating:Form{
  void Quit(){quitting=true;Close();}
  protected override void OnFormClosing(FormClosingEventArgs e){
   if(!quitting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}
-  timer.Stop();if(!check){SaveNow();UnregisterHotKey(Handle,208);}base.OnFormClosing(e);
+  timer.Stop();if(!check){SaveNow();for(int hot=205;hot<=208;hot++)UnregisterHotKey(Handle,hot);}base.OnFormClosing(e);
  }
  protected override void Dispose(bool disposing){
   if(disposing){
@@ -1420,7 +1085,7 @@ sealed class Floating:Form{
    if(tray!=null){tray.Visible=false;tray.Dispose();}
    foreach(var p in pets)if(p!=null)p.Dispose();
    foreach(var s in schools)s.Dispose();
-   if(rig!=null)rig.Dispose();
+   if(rig!=null)rig.Dispose();if(reefRig!=null)reefRig.Dispose();
   }
   base.Dispose(disposing);
  }
@@ -1432,7 +1097,7 @@ static class EntryPoint {
   try{
    SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-   if(checking)File.WriteAllText(Disk.PathFor("check.txt"),"RoseShoal 3\r\n");
+   if(checking)File.WriteAllText(Disk.PathFor("check.txt"),"RoseShoal 4\r\n");
    bool first;
    using(var gate=new System.Threading.Mutex(true,checking?"Local\\RoseShoal3Test":"Local\\RoseShoal3Running",out first)){
     if(!first){if(!checking)MessageBox.Show("桌宠已运行，可双击托盘图标或按 Ctrl + Alt + F8 打开。");return checking?1:0;}

@@ -16,7 +16,7 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Web.Extensions" />
-    <Compile Include="RoseShoal.cs" />
+    <Compile Include="*.cs" />
     <EmbeddedResource Include="Assets\*.png">
       <LogicalName>%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

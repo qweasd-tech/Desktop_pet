@@ -25,6 +25,24 @@ sealed class Prop : Form {
   }
   opacity=0;
  }
+ public void FeatherSleeve(bool reverse){
+  var area=new Rectangle(0,0,image.Width,image.Height);
+  var d=image.LockBits(area,ImageLockMode.ReadWrite,PixelFormat.Format32bppPArgb);
+  try{
+   byte[] line=new byte[image.Width*4];
+   int len=Math.Max(2,image.Width/7);
+   for(int y=0;y<image.Height;y++){
+    var row=IntPtr.Add(d.Scan0,y*d.Stride);
+    Marshal.Copy(row,line,0,line.Length);
+    for(int x=0;x<len;x++){
+     int n=(reverse?x:image.Width-1-x)*4;
+     double t=(double)x/len,k=t*t*(3-2*t);
+     for(int i=0;i<4;i++)line[n+i]=(byte)(line[n+i]*k);
+    }
+    Marshal.Copy(line,0,row,line.Length);
+   }
+  }finally{image.UnlockBits(d);}
+ }
  public void Place(Floating owner,int x,int y,double alpha,bool behind){
   byte a=(byte)(255*Math.Max(0,Math.Min(1,alpha)));
   if(a==0||image==null){Off();return;}
@@ -56,7 +74,7 @@ sealed class Playfield : IDisposable {
  readonly bool bird,gray,dog;
  readonly Random dice=new Random(Guid.NewGuid().GetHashCode());
  readonly Prop rail=new Prop(),gift=new Prop(),finger=new Prop(),palm=new Prop();
- Rectangle stage;
+ Rectangle stage,railArea;
  bool entered,travel,right,mirror,onHand,hasPalm,sitting;
  float cx,foot,size,startX,startY,startSize,tx,ty,destSize,handX,handY,handSize,foodX,foodY;
  int perchStyle,cachedRail=-1,grainCount=-1,handWidth,strokeWidth;
@@ -81,19 +99,20 @@ sealed class Playfield : IDisposable {
  static int I(double x){return (int)Math.Round(x);}
  void RefreshArea(){
   stage=PreviewArea.IsEmpty?Screen.FromRectangle(new Rectangle(owner.slot.x,owner.slot.y,Scale,Scale)).WorkingArea:PreviewArea;
+  railArea=stage;
   perchStyle=bird?Math.Max(0,Math.Min(2,owner.slot.perch)):0;
  }
- float FarSize {get{return (float)Math.Min(Math.Max(58,Scale*.67),Math.Min(stage.Height*.245,stage.Width*.24));}}
+ float FarSize {get{return (float)Math.Min(Math.Max(58,Scale*.67),Math.Min(railArea.Height*.245,railArea.Width*.24));}}
  float RailX {get{
-  float pad=Math.Max(22,stage.Width*.018f);
+  float pad=Math.Max(22,railArea.Width*.018f);
   float slot=FarSize*1.09f;
   if(PreviewArea.IsEmpty){
    float other=owner.OtherBirdWidth();
-   if(other>0)slot=Math.Max(slot,(float)Math.Min(stage.Height*.245,Math.Max(58,other*.67))*1.09f);
+   if(other>0)slot=Math.Max(slot,(float)Math.Min(railArea.Height*.245,Math.Max(58,other*.67))*1.09f);
   }
-  return stage.Right-pad-slot*(gray?.56f:1.58f);
+  return railArea.Right-pad-slot*(gray?.56f:1.58f);
  }}
- float RailY {get{return stage.Top+FarSize*1.21f+9;}}
+ float RailY {get{return railArea.Top+FarSize*1.21f+9;}}
  void Home(out float x,out float y,out float w){
   if(perchStyle>0){x=RailX;y=RailY;w=FarSize;}
   else{x=owner.slot.x+Scale*.5f;y=owner.slot.y+Scale*(bird?.949f:.969f);w=Scale;}
@@ -156,7 +175,7 @@ sealed class Playfield : IDisposable {
   if(action=="wake"){action="home";}
   if(travel){pending=action;screenPoint=cursor;return;}
   RefreshArea();
-  if(action=="sleep"){sitting=true;pose.Cue("rest");Sleeps++;return;}
+  if(action=="sleep"){if(mode=="feed"){mode="nap";gift.Off();}sitting=true;pose.Cue("rest");Sleeps++;return;}
   bool goHome=action=="home";
   if(goHome&&mode=="home"&&!onHand&&!sitting){
    float hx,hy,hw;Home(out hx,out hy,out hw);
@@ -208,6 +227,7 @@ sealed class Playfield : IDisposable {
    var atlas=Media.Photos["gesture"];
    g.DrawImage(atlas,new Rectangle(0,0,width,height),0,open?0:atlas.Height/2,atlas.Width,atlas.Height/2,GraphicsUnit.Pixel);
   });
+  prop.FeatherSleeve(reverse);
  }
  void Hands(){
   if(hasPalm){
@@ -231,7 +251,7 @@ sealed class Playfield : IDisposable {
   if((flip?-ww:ww)!=strokeWidth){strokeWidth=flip?-ww:ww;HandArt(finger,ww,false,flip);}
   double a=Smooth(elapsed/.42)*(1-Smooth((elapsed-1.73)/.45)),wave=Math.Sin(7.5*(elapsed-.35));
   double px=cx+size*((bird?0:dog?-.036:.01)+.069*wave)+(flip?-1:1)*(1-a)*ww*.17;
-  double py=foot-size*(bird?.695:dog?.659:.714)+.026*size*Math.Cos(elapsed*7.5)-size*.21*(1-a);
+  double py=foot-size*(bird?.646:dog?.659:.714)+.020*size*Math.Cos(elapsed*7.5)-size*.21*(1-a);
   finger.Place(owner,I(px-ww*(flip?.935:.065)),I(py-ww*.296),a,false);
  }
  void Seeds(){
@@ -295,6 +315,7 @@ sealed class Playfield : IDisposable {
    }
    if(f>=1)Land();
   }
+  if(!travel&&mode=="home"&&perchStyle>0){cx=RailX;foot=RailY;size=FarSize;}
   DrawRail();Hands();Seeds();
  }
  public Bitmap Paint(Bitmap output,double dt){

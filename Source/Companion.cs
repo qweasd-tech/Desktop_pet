@@ -288,13 +288,89 @@ sealed class Companion : IDisposable {
         // A silhouette is sampled once. Never display two transparent
         // outlines when a limb is being tucked in or revealed.
         int aa=(int)((uint)a>>24),bb=(int)((uint)b>>24);
-        if(Math.Abs(aa-bb)>92)return aa*(256-f)>bb*f?a:b;
+        if(Math.Abs(aa-bb)>92)f=Math.Max(0,Math.Min(256,3*f-256));
         return Blend(a,b,f);
     }
     void Row(int k,double sc,int startY,UV[] row){
         for(int i=0;i<row.Length;i++)row[i]=Project((i*Step+.5)*sc,(startY+.5)*sc,bind[k]);
     }
+    // When the bill passes the toes the inverse map folds over itself.
+    // Send the plumage to the screen in source order for this motion,
+    // with a rigid bill rotating on the same arc as the eye.
+    const int Grid=31;
+    readonly UV[] veil=new UV[(Grid+1)*(Grid+1)];
+    readonly double[] cage=new double[Count*2];
+    int[] otherPass;
+    void PlumageFace(int side,int[] dest,int[] src,int a,int b,int c){
+        UV o=veil[a],r=veil[b],s=veil[c];
+        double dx=r.x-o.x,dy=r.y-o.y,ex=s.x-o.x,ey=s.y-o.y;
+        double det=dx*ey-dy*ex;
+        if(Math.Abs(det)<.0001)return;
+        int l=Math.Max(0,(int)Math.Ceiling(Math.Min(o.x,Math.Min(r.x,s.x))));
+        int h=Math.Min(side-1,(int)Math.Max(o.x,Math.Max(r.x,s.x)));
+        int top=Math.Max(0,(int)Math.Ceiling(Math.Min(o.y,Math.Min(r.y,s.y))));
+        int lastRow=Math.Min(side-1,(int)Math.Max(o.y,Math.Max(r.y,s.y)));
+        double unit=(cell-1.0)/Grid;
+        double sx=a%(Grid+1)*unit,sy=a/(Grid+1)*unit;
+        double ux=b%(Grid+1)*unit-sx,uy=b/(Grid+1)*unit-sy;
+        double vx=c%(Grid+1)*unit-sx,vy=c/(Grid+1)*unit-sy;
+        for(int y=top;y<=lastRow;y++){
+            double u=((l-o.x)*ey-(y-o.y)*ex)/det,v=((y-o.y)*dx-(l-o.x)*dy)/det;
+            for(int x=l;x<=h;x++,u+=ey/det,v-=dy/det){
+                if(u<-.00001||v<-.00001||u+v>1.00001)continue;
+                int col=Sample(src,sx+ux*u+vx*v,sy+uy*u+vy*v);
+                if(((uint)col>>24)>5)dest[y*side+x]=col;
+            }
+        }
+    }
+    void ProjectPlumage(int side,double scale,int key,int[] dest){
+        Array.Clear(dest,0,dest.Length);
+        for(int i=0;i<Count;i++){
+            xj[i]=bind[key][2*i];yj[i]=bind[key][2*i+1];
+        }
+        int stride=Grid+1;
+        for(int j=0,n=0;j<=Grid;j++)for(int i=0;i<=Grid;i++,n++){
+            UV z=Project(i*(cell-1.0)/Grid,j*(cell-1.0)/Grid,cage);
+            z.x=z.x/scale-.5;z.y=z.y/scale-.5;veil[n]=z;
+        }
+        for(int j=Grid-1;j>=0;j--)for(int i=0;i<Grid;i++){
+            int n=j*stride+i;
+            PlumageFace(side,dest,tex[key],n,n+1,n+stride);
+            PlumageFace(side,dest,tex[key],n+1,n+stride+1,n+stride);
+        }
+    }
+    void Peck(int side,double scale,double down){
+        double bow=4*down*(1-down);
+        double sign=bind[2][6]>180?1:-1;
+        for(int i=0;i<Count;i++){
+            double x=xj[i],y=yj[i];
+            if(i<7){
+                // A short forward reach, then close the neck under the breast.
+                x+=sign*bow*30;y-=bow*5;
+                if(i==3 || i==0 || i==1 || i==5 || i==6){
+                    double xa=bind[2][2*i]-bind[2][4],ya=bind[2][2*i+1]-bind[2][5];
+                    double xb=bind[3][2*i]-bind[3][4],yb=bind[3][2*i+1]-bind[3][5];
+                    double a=Math.Atan2(ya,xa);
+                    double theta=a+Math.Atan2(xa*yb-ya*xb,xa*xb+ya*yb)*down;
+                    double radius=Mix(Math.Sqrt(xa*xa+ya*ya),Math.Sqrt(xb*xb+yb*yb),down);
+                    x+=radius*Math.Cos(theta)-Mix(xa,xb,down);
+                    y+=radius*Math.Sin(theta)-Mix(ya,yb,down);
+                }
+            }
+            cage[2*i]=x;cage[2*i+1]=y;
+        }
+        int blend=(int)Math.Round(256*Ease((down-.34)/.32));
+        ProjectPlumage(side,scale,blend==256?3:2,pixels);
+        if(blend>0&&blend<256){
+            if(otherPass==null||otherPass.Length!=pixels.Length)otherPass=new int[pixels.Length];
+            ProjectPlumage(side,scale,3,otherPass);
+            for(int i=0;i<pixels.Length;i++)pixels[i]=Fuse(pixels[i],otherPass[i],blend);
+        }
+    }
     void Raster(int side,double scale,int p,double u){
+        if(bird&&((old==2&&p==3)||(old==3&&p==2))){
+            Peck(side,scale,p==3?u:1-u);return;
+        }
         int f=old==p?0:(int)Math.Round(256*Ease((u-.25)*2));
         int k=f==256?p:old;
         bool pair=f>0&&f<256;
